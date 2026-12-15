@@ -64,6 +64,9 @@ void initConfig() {
   appConfig.buzzerTune = pref.getInt("buzzerTune", PREF_BUZZER_TUNE);
   appConfig.buzzerOpening = pref.getBool("buzzerOpening", PREF_BUZZER_OPENING);
   appConfig.buzzerClosing = pref.getBool("buzzerClosing", PREF_BUZZER_CLOSING);
+  appConfig.hcpBus.load(pref.getUChar("hcpBus", 0xff), pref.getBool("hcpGateway", false),
+                        pref.getUChar("hcpAddress", 2));
+  appConfig.hcpPause = pref.getBool("hcpPause", true);
   appConfig.logAccess = pref.getBool("logAccess", PREF_LOG_ACCESS);
   appConfig.logLevel = pref.getInt("logLevel", PREF_LOG_LVL);
   pref.end();
@@ -211,11 +214,17 @@ void loop() {
   // was setup done?
   if (appConfig.setupDone && !updateInProgress) {
     
-    // check for garage door updates
-    if (hoermannEngine->state->isValid() && hoermannEngine->state->changed) {
+    hoermannEngine->reportEvents();
+    // Publish link loss even if the last reported position never changes.
+    static bool wasFresh = false;
+    const bool fresh = hoermannEngine->statusFresh();
+    if (fresh && (!wasFresh || hoermannEngine->state->changed)) {
       hoermannEngine->state->clearChanged();
-      onDoorStateChanged(*hoermannEngine->state);      
+      onDoorStateChanged(*hoermannEngine->state);
+    } else if (wasFresh && !fresh) {
+      events.send(R"({"door":{"state":"not connected","statusFresh":false}})", "door", millis());
     }
+    wasFresh = fresh;
 
     // sensor and buzzer handled in dedicated tasks
     buzzerLoop();

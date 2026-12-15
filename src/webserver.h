@@ -9,7 +9,7 @@ extern AsyncEventSource events;
 extern Preferences pref;
 extern AppConfig appConfig;
 
-bool updateInProgress = false;
+
 volatile int lastReportedPct = 0;
 volatile int currentPct = 0;
 
@@ -137,111 +137,79 @@ String processorLogs(const String &var) {
     return String();
 }
 
-void handleOtaFw(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final) {
-    static size_t totalSize = 0;
+// AsyncTCP serializes upload callbacks. One request owns Update until disconnect.
+static AsyncWebServerRequest *otaOwner = nullptr;
+static size_t otaReceived = 0;
+static bool otaComplete = false;
 
-    if (index == 0) {
-        vTaskSuspend(modBusTask);
-        logger("OTA Firmware update start: " + filename, "Device", LOG_INFO);
-
-        if (!Update.begin(request->contentLength())) {
-            Update.printError(Serial);
-            vTaskResume(modBusTask);
-            return;
-        }
-
-        totalSize = 0;
-    }
-
-    if (!Update.hasError() && len > 0) {
-        if (Update.write(data, len) != len) {
-            String errMsg;
-            StringPrinter sp(errMsg);
-
-            Update.printError(sp);
-            logger(errMsg, "Device", LOG_ERROR);
-            events.send(errMsg, "ota-progress", millis());
-
-            vTaskResume(modBusTask);
-
-        } else {
-            totalSize += len;
-            int progress = (totalSize * 100) / request->contentLength();
-            #if DEBUG
-            Serial.println("OTA Firmware progress: " + String(progress) + "%");
-            #endif
-            events.send(String(progress).c_str(), "ota-progress", millis());
-
-            // if mqtt is connected, publish progress
-            updateInProgress = true;
-            currentPct = progress;
-        }
-    }
-
-    if (final) {
-        if (Update.end(true)) {
-            String msg = "Firmware update success: " + String(index + len) + "bytes written";
-            logger(msg, "Device", LOG_INFO);
-            events.send("100", "ota-progress", millis());
-
-        } else {
-            String errMsg;
-            StringPrinter sp(errMsg);
-            
-            Update.printError(sp);
-            logger(errMsg, "Device", LOG_ERROR);
-            events.send(errMsg, "ota-progress", millis());
-        }
-        
-        vTaskResume(modBusTask);
-    }
+bool hasCredentials(AsyncWebServerRequest *request) {
+    return !appConfig.useAuth || (request->hasHeader("Authorization") &&
+        verifyPasswordHash(request->getHeader("Authorization")->value()));
 }
 
-void handleOtaFs(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final) {
-    static size_t totalSize = 0;
+void abortOta() {
+    if (Update.isRunning()) Update.abort();
+    otaOwner = nullptr;
+    updateInProgress = false;
+    hoermannEngine->cancelPause();
+    events.send("error", "ota-progress", millis());
+}
 
-    if (index == 0) {
-        vTaskSuspend(modBusTask);
-        logger("OTA Filesystem update start: " + filename, "Device", LOG_INFO);
-
-        // fixed size for SPIFFS
-        if (!Update.begin(0x200000, U_SPIFFS)) {
-            Update.printError(Serial);
-            vTaskResume(modBusTask);
+void uploadOta(AsyncWebServerRequest *request, size_t index, uint8_t *data,
+               size_t len, bool final, bool filesystem) {
+    if (index == 0 && !otaOwner) {
+        // Upload chunks arrive before the HTTP completion handler.
+        if (!hasCredentials(request) || !request->contentLength()) return;
+        otaOwner = request;
+        otaComplete = false;
+        otaReceived = 0;
+        currentPct = 0;
+        updateInProgress = true;
+        request->onDisconnect([request]() {
+            if (otaOwner != request) return;
+            if (otaComplete) {
+                delay(200);
+                plannedRestart(true);
+            } else abortOta();
+        });
+        hoermannEngine->preparePause();
+        if (!Update.begin(filesystem ? 0x200000 : UPDATE_SIZE_UNKNOWN, filesystem ? U_SPIFFS : U_FLASH)) {
+            abortOta();
             return;
         }
-
-        totalSize = 0;
     }
-
-    if (!Update.hasError() && len > 0) {
-        if (Update.write(data, len) != len) {
-            Update.printError(Serial);
-            vTaskResume(modBusTask);
-
-        } else {
-            totalSize += len;
-            int progress = (totalSize * 100) / request->contentLength();
-            #if DEBUG
-            Serial.println("OTA Filesystem progress: " + String(progress) + "%");
-            #endif
-            events.send(String(progress).c_str(), "ota-progress", millis());
-        }
+    if (request != otaOwner || otaComplete) return;
+    if (index != otaReceived || (len && Update.write(data, len) != len)) {
+        abortOta();
+        return;
     }
-
+    otaReceived += len;
+    currentPct = otaReceived * 100 / request->contentLength();
     if (final) {
-        if (Update.end(true)) {
-            String msg = "Filesystem update success: " + String(index + len) + "bytes written";
-            logger(msg, "Device", LOG_INFO);
-            events.send("100", "ota-progress", millis());
-
-        } else {
-            Update.printError(Serial);
-            events.send("error", "ota-progress", millis());
+        if (!Update.end(!filesystem)) {
+            abortOta();
+            return;
         }
-
-        vTaskResume(modBusTask);
+        otaComplete = true;
+        currentPct = 100;
     }
+    events.send(String(currentPct).c_str(), "ota-progress", millis());
+}
+
+void finishOta(AsyncWebServerRequest *request) {
+    if (!isAuthorized(request)) return;
+    if (otaOwner && otaOwner != request) {
+        request->send(409, "text/plain", "Another update is in progress");
+        return;
+    }
+    if (otaOwner != request || !otaComplete) {
+        if (otaOwner == request) abortOta();
+        request->send(500, "text/plain", "OTA update failed");
+        return;
+    }
+    auto *response = request->beginResponse(200, "text/plain", "OTA update successful! Rebooting...");
+    response->addHeader("Connection", "close");
+    request->send(response);
 }
 
 void setupSettingsRoutes(AsyncWebServer &server) {
@@ -265,6 +233,10 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         doc["buzzerTune"] = appConfig.buzzerTune;
         doc["buzzerOpening"] = appConfig.buzzerOpening;
         doc["buzzerClosing"] = appConfig.buzzerClosing;
+        doc["hcpProfile"] = appConfig.hcpBus.gateway ? "gateway" : "legacy";
+        doc["hcpAddress"] = appConfig.hcpBus.address;
+        doc["hcpExpert"] = appConfig.hcpBus.expert;
+        doc["hcpPause"] = appConfig.hcpPause;
         doc["logLevel"] = appConfig.logLevel;
         doc["logAccess"] = appConfig.logAccess;
 
@@ -275,7 +247,26 @@ void setupSettingsRoutes(AsyncWebServer &server) {
     server.on("/api/settings/device", HTTP_POST, [](AsyncWebServerRequest *request) {
         if (!isAuthorized(request)) return;
 
+        const auto *profile = request->getParam("hcpProfile", true);
+        const auto *address = request->getParam("hcpAddress", true);
+        const auto *pause = request->getParam("hcpPause", true);
+        const auto *expert = request->getParam("hcpExpert", true);
+        auto bus = appConfig.hcpBus;
+        if (!bus.apply(profile ? profile->value().c_str() : nullptr,
+                       address ? address->value().c_str() : nullptr,
+                       expert ? expert->value().c_str() : nullptr) ||
+            (pause && pause->value() != "true" && pause->value() != "false")) {
+            request->send(400, "application/json", "{\"error\":\"invalid_hcp_setting\"}");
+            return;
+        }
         pref.begin("deviceSettings");
+        if ((profile || address || expert) && !pref.putUChar("hcpBus", bus.packed())) {
+            pref.end();
+            request->send(500, "application/json", "{\"error\":\"hcp_settings_write_failed\"}");
+            return;
+        }
+        if (pause) pref.putBool("hcpPause", pause->value() == "true");
+
 
         if (request->hasParam("name", true)) {
             const String name = request->getParam("name", true)->value();
@@ -412,7 +403,7 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         request->send(200, "application/json", "{\"status\":\"saved\"}");
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 
@@ -471,7 +462,7 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         request->send(200, "application/json", "{\"status\":\"saved\"}");
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 
@@ -518,7 +509,7 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         request->send(200, "application/json", "{\"status\":\"saved\"}");
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 
@@ -543,7 +534,7 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         request->send(200, "application/json", "{\"status\":\"saved\"}");
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 
@@ -558,53 +549,20 @@ void setupSettingsRoutes(AsyncWebServer &server) {
         request->send(200, "application/json", "{\"status\":\"saved\"}");
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 }
 
 void setupFileRoutes(AsyncWebServer &server) {
-    server.on("/api/ota/fw", HTTP_POST, [](AsyncWebServerRequest *request) { 
-        if (!isAuthorized(request)) return;
-
-        if(Update.hasError()) {
-            request->send(500, "text/plain", "OTA Firmware update failed! Check Logs for details.");
-
-        }else {
-
-            logger("OTA Firmware update complete, restarting...", "Device", LOG_WARNING);
-
-            AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "OTA Firmware update successful! Rebooting...");
-            response->addHeader("Connection", "close");
-            request->send(response);
-
-            request->onDisconnect([]() {
-            delay(2000);
-            ESP.restart();
-            });
-        } 
-    }, handleOtaFw);
-
-    server.on("/api/ota/fs", HTTP_POST, [](AsyncWebServerRequest *request) { 
-        if (!isAuthorized(request)) return;
-
-        if(Update.hasError()) {
-            request->send(500, "text/plain", "OTA Filesystem update failed! Check Logs for details.");
-
-        }else {
-
-            logger("OTA Filesystem update complete, restarting...", "Device", LOG_WARNING);
-
-            AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "OTA Filesystem update successful! Rebooting...");
-            response->addHeader("Connection", "close");
-            request->send(response);
-
-            request->onDisconnect([]() {
-            delay(2000);
-            ESP.restart();
-            });
-        } 
-    }, handleOtaFs);
+    server.on("/api/ota/fw", HTTP_POST, finishOta,
+        [](AsyncWebServerRequest *r, const String &, size_t i, uint8_t *data, size_t n, bool end) {
+            uploadOta(r, i, data, n, end, false);
+        });
+    server.on("/api/ota/fs", HTTP_POST, finishOta,
+        [](AsyncWebServerRequest *r, const String &, size_t i, uint8_t *data, size_t n, bool end) {
+            uploadOta(r, i, data, n, end, true);
+        });
 }
 
 void setupApiRoutes(AsyncWebServer &server) {
@@ -649,6 +607,34 @@ void setupApiRoutes(AsyncWebServer &server) {
         request->send(response);
     });
 
+    server.on("/api/hcp/faults", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!isAuthorized(request)) return;
+        if (!hoermannEngine->requestFaults()) {
+            request->send(409, "application/json", "{\"error\":\"hcp_busy_or_unavailable\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"status\":\"queued\"}");
+    });
+
+    server.on("/api/hcp/identity", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!isAuthorized(request)) return;
+        if (!hoermannEngine->requestIdentity()) {
+            request->send(409, "application/json", "{\"error\":\"hcp_busy_or_unavailable\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"status\":\"queued\"}");
+    });
+
+    // Lightweight polling without WiFi settings or sensor data.
+    server.on("/api/hcp", HTTP_GET, [](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        hoermannEngine->diagnostics(doc.to<JsonObject>(), hasCredentials(request));
+        auto *response = request->beginResponseStream("application/json");
+        response->addHeader("Cache-Control", "no-store");
+        serializeJson(doc, *response);
+        request->send(response);
+    });
+
     // diagnose endpoint for diagnose export
     server.on("/api/diagnose", HTTP_GET, [](AsyncWebServerRequest *request) {
         AsyncResponseStream *response = request->beginResponseStream("application/json");
@@ -669,7 +655,7 @@ void setupApiRoutes(AsyncWebServer &server) {
         JsonDocument door;
         door["position_current"] = (int)(hoermannEngine->state->currentPosition * 100);
         door["position_target"] = (int)(hoermannEngine->state->targetPosition * 100);
-        door["state"] = hoermannEngine->state->translatedState;
+        door["state"] = hoermannEngine->statusFresh() ? hoermannEngine->state->translatedState : String("not connected");
         door["moving"] = (hoermannEngine->state->currentPosition != hoermannEngine->state->targetPosition);
         door["light"] = hoermannEngine->state->lightOn;
 
@@ -715,6 +701,7 @@ void setupApiRoutes(AsyncWebServer &server) {
         JsonDocument doc;
         doc["status"] = "ok";
         doc["hardware"] = hw;
+        hoermannEngine->diagnostics(doc["hcp"].to<JsonObject>(), hasCredentials(request));
         doc["door"] = door;
         doc["sensor"] = sensor;
         doc["settings"] = settings;
@@ -728,7 +715,8 @@ void setupApiRoutes(AsyncWebServer &server) {
     server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest *request) {
         const int doorCurrentPosition = (int)(hoermannEngine->state->currentPosition * 100);
         const int doorTargetPosition = (int)(hoermannEngine->state->targetPosition * 100);
-        const String doorState = hoermannEngine->state->translatedState;
+        const bool statusFresh = hoermannEngine->statusFresh();
+        const String doorState = statusFresh ? hoermannEngine->state->translatedState : String("not connected");
         const bool light = hoermannEngine->state->lightOn;
         const bool doorMoving = doorCurrentPosition != doorTargetPosition;
 
@@ -738,6 +726,7 @@ void setupApiRoutes(AsyncWebServer &server) {
         door["position_current"] = doorCurrentPosition;
         door["position_target"] = doorTargetPosition;
         door["state"] = doorState;
+        door["statusFresh"] = statusFresh;
         door["moving"] = doorMoving;
         door["light"] = light;
 
@@ -783,31 +772,34 @@ void setupApiRoutes(AsyncWebServer &server) {
             return;
         }
 
+        auto rejected = [request]() {
+            request->send(503, "application/json", "{\"status\":\"hcp_unavailable_or_busy\"}");
+        };
         if (request->hasParam("action", true)) {
             const String action = request->getParam("action", true)->value();
 
             if (action == "open") {
-                hoermannEngine->openDoor();
+                if (!hoermannEngine->openDoor()) return rejected();
                 loggerAccess("Door opened", accessSource);
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
 
             } else if (action == "close") {
-                hoermannEngine->closeDoor();
+                if (!hoermannEngine->closeDoor()) return rejected();
                 loggerAccess("Door closed", accessSource);
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
 
             } else if (action == "stop") {
-                hoermannEngine->stopDoor();
+                if (!hoermannEngine->stopDoor()) return rejected();
                 loggerAccess("Door movement stopped", accessSource);
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
 
             } else if (action == "half") {
-                hoermannEngine->halfPositionDoor();
+                if (!hoermannEngine->halfPositionDoor()) return rejected();
                 loggerAccess("Door half opened", accessSource);
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
 
             } else if (action == "vent") {
-                hoermannEngine->ventilationPositionDoor();
+                if (!hoermannEngine->ventilationPositionDoor()) return rejected();
                 loggerAccess("Door vent opened", accessSource);
                 request->send(200, "application/json", "{\"status\":\"ok\"}");
 
@@ -822,12 +814,12 @@ void setupApiRoutes(AsyncWebServer &server) {
                         lightState = "on";
                     }
 
-                    hoermannEngine->turnLight(lightOn);
+                    if (!hoermannEngine->turnLight(lightOn)) return rejected();
                     loggerAccess("Light turned " + lightState, accessSource);
                     request->send(200, "application/json", "{\"status\":\"ok\"}");
 
                 } else {
-                    hoermannEngine->toggleLight();
+                    if (!hoermannEngine->toggleLight()) return rejected();
                     loggerAccess("Light toggle", accessSource);
                     request->send(200, "application/json", "{\"status\":\"ok\"}");
                 }
@@ -837,7 +829,7 @@ void setupApiRoutes(AsyncWebServer &server) {
                     const int position = request->getParam("position", true)->value().toInt();
 
                     if (position >= 0 && position <= 100) {
-                        hoermannEngine->setPosition(position);
+                        if (!hoermannEngine->setPosition(position)) return rejected();
                         loggerAccess("Door moved to position " + String(position) + "%", accessSource);
                         request->send(200, "application/json", "{\"status\":\"ok\"}");
 
@@ -915,7 +907,7 @@ void setupApiRoutes(AsyncWebServer &server) {
 
         request->onDisconnect([]() {
             delay(200);
-            ESP.restart();
+            plannedRestart();
         });
     });
 
@@ -926,7 +918,7 @@ void setupApiRoutes(AsyncWebServer &server) {
 
         request->onDisconnect([]() {
             delay(200);
-            ESP.restart();
+            plannedRestart();
         });
     });
 }
@@ -1009,7 +1001,7 @@ void setupSetupRoutes(AsyncWebServer &server) {
 
         request->onDisconnect([]() {
             delay(100);
-            ESP.restart();
+            plannedRestart();
         });
     });
 }

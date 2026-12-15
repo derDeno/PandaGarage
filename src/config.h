@@ -6,11 +6,12 @@
 #define CONFIG_H
 
 #include <Arduino.h>
+#include "hcp_settings.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
 // System values
-#define VERSION "0.3.4"
+#define VERSION "0.3.9"
 #define RS_TXD 17
 #define RS_RXD 18
 #define RS_EN 16
@@ -57,6 +58,10 @@ struct AppConfig {
     String hwRev;               // hardware revision
     char latestFw[64];          // latest firmware version
 
+
+    // HCP2 settings, applied on boot
+    HcpBusSettings hcpBus;
+    bool hcpPause = true;
 
     // device config
     char name[65];              // device name

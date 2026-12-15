@@ -15,6 +15,8 @@ const size_t MAX_LOG_FILE_SIZE = 50 * 1024;  // 50 KB
 extern AppConfig appConfig;
 
 QueueHandle_t logQueue = NULL;
+#include <atomic>
+std::atomic<bool> updateInProgress{false};
 TaskHandle_t logTaskHandle = NULL;
 
 // keep track of log file sizes to avoid checking the filesystem on each log
@@ -136,6 +138,7 @@ void logTask(void *parameter) {
 
     while (true) {
         if (xQueueReceive(logQueue, &msg, portMAX_DELAY) == pdPASS) {
+            if (updateInProgress) continue;  // No log writes during OTA
             struct tm timeinfo_local;
             char timeStringBuff[25];
             if (localtime_r(&msg.timestamp, &timeinfo_local)) {

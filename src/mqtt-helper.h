@@ -499,7 +499,7 @@ void mqttHaListen(const char* topic, const char* payload, unsigned int length) {
     if (strcmp(topic, (mqttBase + "/restart/set").c_str()) == 0) {
         logger("Restart triggered", "MQTT", LOG_INFO);
         delay(10);
-        ESP.restart();
+        plannedRestart();
         return;
     }
 
@@ -508,12 +508,10 @@ void mqttHaListen(const char* topic, const char* payload, unsigned int length) {
         String payloadStr = String(payload).substring(0, length);
         
         if (payloadStr == "ON") {
-            hoermannEngine->turnLight(true);
-            loggerAccess("Light turned on", "mqtt");
+            if (hoermannEngine->turnLight(true)) loggerAccess("Light turned on", "mqtt");
 
         } else if (payloadStr == "OFF") {
-            hoermannEngine->turnLight(false);
-            loggerAccess("Light turned off", "mqtt");
+            if (hoermannEngine->turnLight(false)) loggerAccess("Light turned off", "mqtt");
         }
         return;
     }
@@ -523,16 +521,13 @@ void mqttHaListen(const char* topic, const char* payload, unsigned int length) {
         String payloadStr = String(payload).substring(0, length);
 
         if (payloadStr == "open") {
-            hoermannEngine->openDoor();
-            loggerAccess("Door opened", "mqtt");
+            if (hoermannEngine->openDoor()) loggerAccess("Door opened", "mqtt");
 
         } else if (payloadStr == "close") {
-            hoermannEngine->closeDoor();
-            loggerAccess("Door closed", "mqtt");
+            if (hoermannEngine->closeDoor()) loggerAccess("Door closed", "mqtt");
 
         } else if (payloadStr == "stop") {
-            hoermannEngine->stopDoor();
-            loggerAccess("Door stopped", "mqtt");
+            if (hoermannEngine->stopDoor()) loggerAccess("Door stopped", "mqtt");
         }
         return;
     }
@@ -543,8 +538,7 @@ void mqttHaListen(const char* topic, const char* payload, unsigned int length) {
 
         int position = payloadStr.toInt();
         if (position >= 0 && position <= 100) {
-            hoermannEngine->setPosition(position);
-            loggerAccess("Door position set to " + String(position), "mqtt");
+            if (hoermannEngine->setPosition(position)) loggerAccess("Door position set to " + String(position), "mqtt");
 
         } else {
             logger("Invalid cover position command: " + payloadStr, "MQTT", LOG_ERROR);
@@ -554,22 +548,19 @@ void mqttHaListen(const char* topic, const char* payload, unsigned int length) {
 
     // vent command
     if (strcmp(topic, (mqttBase + "/vent/set").c_str()) == 0) {
-        loggerAccess("Door set to vent position", "mqtt");
-        hoermannEngine->ventilationPositionDoor();
+        if (hoermannEngine->ventilationPositionDoor()) loggerAccess("Door set to vent position", "mqtt");
         return;
     }
 
     // half command
     if (strcmp(topic, (mqttBase + "/half/set").c_str()) == 0) {
-        loggerAccess("Door set to half position", "mqtt");
-        hoermannEngine->halfPositionDoor();
+        if (hoermannEngine->halfPositionDoor()) loggerAccess("Door set to half position", "mqtt");
         return;
     }
 
     // toggle command
     if (strcmp(topic, (mqttBase + "/toggle/set").c_str()) == 0) {
-        loggerAccess("Door toggled", "mqtt");
-        hoermannEngine->toggleDoor();
+        if (hoermannEngine->toggleDoor()) loggerAccess("Door toggled", "mqtt");
         return;
     }
 }
@@ -645,6 +636,101 @@ bool mqttHaSetup() {
     return true;
 }
 
+// These diagnostic entities share the controller's existing device ID.
+bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bool jsonState) {
+    const String base = String("pandagarage/") + appConfig.name;
+    const String stateTopic = base + "/" + id + "/state";
+    JsonDocument sensor;
+    sensor["name"] = name;
+    sensor["uniq_id"] = String(appConfig.name) + "_" + id;
+    sensor["stat_t"] = stateTopic;
+    sensor["avty_t"] = base + "/status";
+    sensor["ent_cat"] = "diagnostic";
+    sensor["icon"] = icon;
+    sensor["dev"]["ids"][0] = appConfig.name;
+    if (jsonState) {
+        sensor["val_tpl"] = "{{ value_json.state }}";
+        sensor["json_attr_t"] = stateTopic;
+    }
+    const String topic = String("homeassistant/sensor/") + appConfig.name + "/" + id + "/config";
+    String payload;
+    return !sensor.overflowed() && serializeJson(sensor, payload) &&
+           mqttClientHa.publish(topic.c_str(), 0, true, payload.c_str());
+}
+
+// Called only by the MQTT task. Republish discovery and state on each
+// connection, including when a broker restarts without its retained data.
+void mqttHaSyncDriveModel(bool firstConnectionTick) {
+    static const char *lastModel = nullptr;
+    static bool discoverySent = false;
+    if (firstConnectionTick) {
+        discoverySent = false;
+        lastModel = nullptr;
+    }
+
+    const char *model = hoermannEngine->driveModel();
+    if (!model[0]) model = "unknown";
+    if (!discoverySent)
+        discoverySent = mqttHaDriveDiscovery("drive_model", "Drive Model", "mdi:garage", false);
+    if (lastModel && !strcmp(model, lastModel)) return;
+    const String topic = String("pandagarage/") + appConfig.name + "/drive_model/state";
+    if (mqttClientHa.publish(topic.c_str(), 0, true, model)) lastModel = model;
+}
+
+const char *mqttHaFaultDescription(uint8_t code) {
+    switch (code) {
+        case 3: return "Force limit reached while closing";
+        case 4: return "Stop circuit interrupted";
+        case 5: return "Force limit reached while opening";
+        case 7: return "Communication error with a control or accessory board";
+        default: return "Unknown error code";
+    }
+}
+
+// One retained message keeps a historical code and its timestamp together.
+// The MQTT task never queues a bus read or infers the active display code.
+void mqttHaSyncLastFault(bool firstConnectionTick) {
+    static bool discoverySent = false;
+    static uint64_t sentAt = 0;
+    static String lastPayload;
+    if (firstConnectionTick) {
+        discoverySent = false;
+        lastPayload = "";
+    }
+    if (!discoverySent)
+        discoverySent = mqttHaDriveDiscovery("last_fault", "Last Stored Fault", "mdi:history", true);
+
+    const auto history = hoermannEngine->faultHistory();
+    if (lastPayload.length() && sentAt == history.receivedAt) return;
+
+    JsonDocument doc;
+    const auto entry = history.latest();
+    if (!history.receivedAt || entry.empty()) {
+        doc["state"] = history.receivedAt ? "none" : "unknown";
+        doc["code"] = nullptr;
+        doc["detail"] = nullptr;
+        doc["description"] = nullptr;
+        doc["driveTime"] = nullptr;
+    } else {
+        char code[3], date[17];
+        snprintf(code, sizeof(code), "%02X", unsigned(entry.code));
+        doc["state"] = String(code);
+        doc["code"] = entry.code;
+        doc["detail"] = entry.detail;
+        doc["description"] = mqttHaFaultDescription(entry.code);
+        if (entry.formatDate(date)) doc["driveTime"] = String(date);
+        else doc["driveTime"] = nullptr;
+    }
+    String payload;
+    if (doc.overflowed() || !serializeJson(doc, payload)) return;
+    if (payload != lastPayload) {
+        const String topic = String("pandagarage/") + appConfig.name + "/last_fault/state";
+        if (!mqttClientHa.publish(topic.c_str(), 0, true, payload.c_str())) return;
+        lastPayload = payload;
+    }
+    sentAt = history.receivedAt;
+}
+
 void mqttHaLoop() {
 
     if (!mqttClientHa.connected()) {
@@ -652,15 +738,19 @@ void mqttHaLoop() {
         return;
     }
 
+    const bool firstConnectionTick = !mqttInitState;
+    mqttInitState = true;
+    mqttHaSyncDriveModel(firstConnectionTick);
+    mqttHaSyncLastFault(firstConnectionTick);
+
     // send init mqtt state
-    if (!mqttInitState) {
+    if (firstConnectionTick) {
         mqttHaPublish("/status", "online", true);
         mqttHaPublish("/cover/position", String(hoermannEngine->state->currentPosition).c_str(), true);
         mqttHaPublish("/cover/state", String(hoermannEngine->state->translatedState).c_str(), true);
         mqttHaPublish("/light/state", (hoermannEngine->state->lightOn ? "ON" : "OFF"), true);
 
         checkForFirmwareUpdate();
-        mqttInitState = true;
     }
 
     // check if firmware update is available - only run once a day
