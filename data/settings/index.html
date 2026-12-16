@@ -1,50 +1,30 @@
-<!DOCTYPE html>
-<html data-bs-theme="light" lang="en" style="--bs-primary: #6710f5;--bs-primary-rgb: 103,16,245;">
-
+<!doctype html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, shrink-to-fit=no">
-    <title>PandaGarage</title>
-    <link rel="icon" type="image/svg+xml" sizes="167x150" href="../assets/img/icon.svg">
-    <link rel="icon" type="image/svg+xml" sizes="167x150" href="../assets/img/icon.svg">
-    <link rel="icon" type="image/svg+xml" sizes="167x150" href="../assets/img/icon.svg">
-    <link rel="icon" type="image/svg+xml" sizes="167x150" href="../assets/img/icon.svg">
-    <link rel="stylesheet" href="../assets/bootstrap/css/bootstrap.min.css">
-    <link rel="stylesheet" href="../assets/css/styles.min.css">
-<script defer src="assets/js/1-translation.min.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/settings.js"></script>
 </head>
-
-<body style="background: #d6d6d6;">
-    <nav class="navbar navbar-expand-md bg-dark py-3" data-bs-theme="dark">
-        <div class="container"><a class="navbar-brand d-flex align-items-center" href="/"><img class="inverted-logo" src="../assets/img/icon.svg"><span style="padding-left: 10px;">PandaGarage</span></a><button class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navcol-5"><span class="visually-hidden">Toggle navigation</span><span class="navbar-toggler-icon"></span></button>
-            <div class="collapse navbar-collapse" id="navcol-5">
-                <ul class="navbar-nav ms-auto">
-                    <li class="nav-item"><a class="nav-link" href="/" i18n="nav-dashboard">Dashboard</a></li>
-                    <li class="nav-item"><a class="nav-link" href="/info" i18n="nav-info">Info</a></li>
-                    <li class="nav-item"><a class="nav-link" href="/logs" i18n="nav-logs">Logs</a></li>
-                    <li class="nav-item"><a class="nav-link active" href="/settings" i18n="nav-settings">Settings</a></li>
-                </ul>
-            </div>
-        </div>
-    </nav>
-    <div class="container" style="padding-top: 20px;">
-        <h3 style="margin-bottom: 15px;" i18n="title-settings">Settings</h3>
-        <div class="list-group"><a class="list-group-item list-group-item-action" style="margin-bottom: 10px;" href="/settings/device"><span i18n="nav-settings-device">Device</span></a><a class="list-group-item list-group-item-action" style="margin-bottom: 10px;" href="/settings/security"><span i18n="nav-settings-security">Security</span></a><a class="list-group-item list-group-item-action" style="margin-bottom: 10px;" href="/settings/wifi"><span i18n="nav-settings-wifi">WiFi</span></a><a class="list-group-item list-group-item-action" style="margin-bottom: 10px;" href="/settings/ha"><span i18n="nav-settings-ha">Home Assistant</span></a><a class="list-group-item list-group-item-action" style="margin-bottom: 10px;" href="/settings/update"><span i18n="nav-settings-update">Update</span></a><a class="list-group-item list-group-item-action list-group-item-warning" id="btn-restart" style="margin-bottom: 10px;background: var(--bs-warning);font-weight: bold;" href="#"><span i18n="nav-settings-restart">Restart</span></a><a class="list-group-item list-group-item-action list-group-item-danger text-white" id="btn-logout" style="margin-bottom: 10px;background: var(--bs-danger);font-weight: bold;" href="#"><span i18n="nav-settings-logout">Logout</span></a></div>
-    </div>
-    <div class="modal fade" role="dialog" tabindex="-1" data-bs-backdrop="static" id="modal-restart">
-        <div class="modal-dialog modal-dialog-centered" role="document">
-            <div class="modal-content">
-                <div class="modal-body" style="text-align: center;"><span class="spinner-border text-primary" role="status" style="width: 100px;height: 100px;border-width: 7px;"></span>
-                    <h3 i18n="title-restarting">Restarting...</h3>
-                    <p i18n="text-restarting">Will refresh when restarted</p>
-                </div>
-            </div>
-        </div>
-    </div>
-    <script src="../assets/bootstrap/js/bootstrap.min.js"></script>
-    <script src="../assets/js/1-auth.min.js"></script>
-    <script src="../assets/js/1-translation.min.js"></script>
-    <script src="../assets/js/settings.min.js"></script>
+<body class="loading" data-page="settings">
+<main class="wrap narrow">
+<h1 i18n="nav-settings"></h1>
+<div class="stack">
+  <div class="panel list">
+    <a href="/settings/device" data-icon="device"><span i18n="nav-settings-device"></span></a>
+    <a href="/settings/wifi" data-icon="wifi"><span i18n="nav-settings-wifi"></span></a>
+    <a href="/settings/security" data-icon="security"><span i18n="nav-settings-security"></span></a>
+    <a href="/settings/ha" data-icon="ha"><span i18n="nav-settings-ha"></span></a>
+    <a href="/settings/update" data-icon="update"><span i18n="nav-settings-update"></span></a>
+  </div>
+  <div class="panel list">
+    <button id="btn-restart" data-icon="restart"><span i18n="nav-settings-restart"></span></button>
+    <button id="btn-logout" data-icon="logout"><span i18n="nav-settings-logout"></span></button>
+  </div>
+</div>
+</main>
 </body>
-
 </html>

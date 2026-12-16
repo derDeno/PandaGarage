@@ -110,21 +110,19 @@ void initConfig() {
 }
 
 
-void onDoorStateChanged(const HoermannState &s) {
-
-  // publish to Home Assistant
-  mqttHaPublish("/cover/position", String((s.currentPosition * 100)).c_str(), true);
-  mqttHaPublish("/cover/state", String(s.coverState).c_str(), true);
-  mqttHaPublish("/light/state", (s.lightOn ? "ON" : "OFF"), false);
-  
-
-  // publish to server sent events in same format as api status for compatibility
+void sendDoorStatus(const HoermannState &s, HcpHint hint, AsyncEventSourceClient *client = nullptr) {
   JsonDocument door;
-  door["position_current"] = (s.currentPosition * 100);
-  door["position_target"] = (s.targetPosition * 100);
-  door["state"] = s.translatedState;
-  door["moving"] = s.currentPosition != s.targetPosition;
-  door["light"] = s.lightOn;
+  door["statusFresh"] = hint != HcpHint::Unknown;
+  if (hint == HcpHint::Unknown) {
+    door["state"] = "not connected";
+  } else {
+    door["actuatorHint"] = hint == HcpHint::On;
+    door["position_current"] = (s.currentPosition * 100);
+    door["position_target"] = (s.targetPosition * 100);
+    door["state"] = s.translatedState;
+    door["moving"] = s.currentPosition != s.targetPosition;
+    door["light"] = s.lightOn;
+  }
 
   JsonDocument doc;
   doc["door"] = door;
@@ -132,7 +130,8 @@ void onDoorStateChanged(const HoermannState &s) {
   String response;
   serializeJson(doc, response);
 
-  events.send(response.c_str(), "door", millis());
+  if (client) client->send(response.c_str(), "door", millis());
+  else events.send(response.c_str(), "door", millis());
 }
 
 
@@ -171,6 +170,7 @@ void setup() {
   // Setup server sent events
   events.onConnect([](AsyncEventSourceClient* client) {
       client->send("Connected to PandaGarage SSE - Hello!", NULL, millis(), 1000);
+      sendDoorStatus(*hoermannEngine->state, hoermannEngine->driveHint(), client);
       logger("Client connected", "SSE", LOG_INFO);
   });
 
@@ -215,16 +215,19 @@ void loop() {
   if (appConfig.setupDone && !updateInProgress) {
     
     hoermannEngine->reportEvents();
-    // Publish link loss even if the last reported position never changes.
-    static bool wasFresh = false;
-    const bool fresh = hoermannEngine->statusFresh();
-    if (fresh && (!wasFresh || hoermannEngine->state->changed)) {
-      hoermannEngine->state->clearChanged();
-      onDoorStateChanged(*hoermannEngine->state);
-    } else if (wasFresh && !fresh) {
-      events.send(R"({"door":{"state":"not connected","statusFresh":false}})", "door", millis());
+    // A drive hint can change with no movement or light change.
+    static HcpHint lastHint = HcpHint::Unknown;
+    const auto hint = hoermannEngine->driveHint();
+    auto &s = *hoermannEngine->state;
+    const bool doorChanged = hint != HcpHint::Unknown && (lastHint == HcpHint::Unknown || s.changed);
+    if (doorChanged) {
+      s.clearChanged();
+      mqttHaPublish("/cover/position", String(s.currentPosition * 100).c_str(), true);
+      mqttHaPublish("/cover/state", String(s.coverState).c_str(), true);
+      mqttHaPublish("/light/state", s.lightOn ? "ON" : "OFF", false);
     }
-    wasFresh = fresh;
+    if (doorChanged || hint != lastHint) sendDoorStatus(s, hint);
+    lastHint = hint;
 
     // sensor and buzzer handled in dedicated tasks
     buzzerLoop();

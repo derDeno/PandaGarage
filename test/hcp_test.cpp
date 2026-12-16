@@ -774,7 +774,29 @@ static void testDriveFaults() {
     assert(!e.validDate());
 }
 
+static void testDriveHint() {
+    HcpSession<int> s;
+    uint8_t status[27] = {};
+    assert(s.liveHint(1) == HcpHint::Unknown);
+    status[20] = 0x14; // Light and unrelated flags.
+    s.onStatus(status, 100);
+    assert(s.liveHint(100) == HcpHint::Off);
+    for (uint8_t bits = 0x10; bits <= 0x30; bits += 0x10) {
+        status[19] = bits;
+        s.onStatus(status, 200);
+        assert(s.liveHint(200) == HcpHint::On);
+    }
+    assert(s.liveHint(199 + HcpLink::STATUS_MS) == HcpHint::On);
+    assert(s.liveHint(200 + HcpLink::STATUS_MS) == HcpHint::Unknown);
+    status[19] = 0;
+    s.onStatus(status, 3000);
+    assert(s.liveHint(3000) == HcpHint::Off);
+    s.pause = HcpPause::Requested;
+    assert(s.liveHint(3000) == HcpHint::Unknown);
+}
+
 int main(int argc, char **argv) {
+    testDriveHint();
     testPeriodicDiagnostics();
     testDriveStatistics();
     testDriveClock();

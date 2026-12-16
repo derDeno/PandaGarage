@@ -596,6 +596,9 @@ void setupApiRoutes(AsyncWebServer &server) {
         doc["ip"] = WiFi.localIP().toString();
         doc["hostname"] = WiFi.getHostname();
         doc["rssi"] = WiFi.RSSI();
+        doc["name"] = appConfig.name;
+        doc["restartReason"] = restartReasonString(esp_reset_reason());
+        doc["time"] = time(nullptr);
         doc["version_fw"] = VERSION;
         doc["version_fs"] = appConfig.versionFs;
         doc["version_hw"] = appConfig.hwRev;
@@ -733,7 +736,8 @@ void setupApiRoutes(AsyncWebServer &server) {
     server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest *request) {
         const int doorCurrentPosition = (int)(hoermannEngine->state->currentPosition * 100);
         const int doorTargetPosition = (int)(hoermannEngine->state->targetPosition * 100);
-        const bool statusFresh = hoermannEngine->statusFresh();
+        const auto hint = hoermannEngine->driveHint();
+        const bool statusFresh = hint != HcpHint::Unknown;
         const String doorState = statusFresh ? hoermannEngine->state->translatedState : String("not connected");
         const bool light = hoermannEngine->state->lightOn;
         const bool doorMoving = doorCurrentPosition != doorTargetPosition;
@@ -745,6 +749,7 @@ void setupApiRoutes(AsyncWebServer &server) {
         door["position_target"] = doorTargetPosition;
         door["state"] = doorState;
         door["statusFresh"] = statusFresh;
+        if (statusFresh) door["actuatorHint"] = hint == HcpHint::On;
         door["moving"] = doorMoving;
         door["light"] = light;
 
@@ -753,6 +758,7 @@ void setupApiRoutes(AsyncWebServer &server) {
         sensor["humidity"] = appConfig.humidity;
         sensor["pressure"] = appConfig.pressure;
         sensor["lux"] = appConfig.lux;
+        sensor["tempUnit"] = appConfig.tempUnit;
         sensor["combineSensors"] = appConfig.combineSensors;
 
         // if exxternal sensor is set, add it to the response

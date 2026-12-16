@@ -1,0 +1,220 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const page = document.body.dataset.page;
+const languages = {de:"Deutsch", en:"English", es:"Español", fr:"Français", it:"Italiano", nl:"Nederlands"};
+const paths = {
+    dashboard:"M3 10 12 3l9 7v11H3z M7 21V11h10v10 M7 14h10 M7 17h10",
+    info:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 16v-5h-1M12 7.5v.1",
+    logs:"M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8M8 12h8M8 16h4",
+    settings:"m9 4 1-2h4l1 2 2 1 2 .1 2 3.5-1 2v3l1 2-2 3.5-2-.1-2 1-1 2h-4l-1-2-2-1-2 .1-2-3.5 1-2v-3l-1-2L5 5l2 .1z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",
+    globe:"M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0M2.5 12h19M12 2.5q-8 9.5 0 19 8-9.5 0-19",
+    up:"m5 11 7-7 7 7M12 4v16", down:"m5 13 7 7 7-7M12 20V4",
+    stop:"M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2",
+    half:"M3 20V4h18v16M3 8h18M3 12h18M3 20h18",
+    vent:"M3 8h10a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2.5-2.5M4 16h9a3 3 0 1 1-3 3",
+    bulb:"M9 17c0-3-4-4-4-8a7 7 0 0 1 14 0c0 4-4 5-4 8zM10 21h4",
+    temperature:"M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0M12 10v7m0 0v.5",
+    humidity:"M12 2C10 6 5 10 5 14a7 7 0 1 0 14 0c0-4-5-8-7-12zM9 14q0 2 2 3",
+    pressure:"M4 19a10 10 0 1 1 16 0zM12 14l5-6M6 13H5m7-7V5m7 8h-1",
+    lux:"M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+    device:"M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
+    wifi:"M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20v-.2",
+    security:"M12 2 3 6q0 12 9 16 9-4 9-16zM8 12l3 3 5-6",
+    ha:"M3 10 12 3l9 7v11H3zM12 21v-9m0 5-4-4m4 4 4-4",
+    update:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+    restart:"M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6",
+    logout:"M10 3H4v18h6M9 12h12l-5-5m5 5-5 5",
+    eye:"M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    right:"m9 6 6 6-6 6", back:"m15 6-6 6 6 6"
+};
+
+function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "icon " + name);
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", paths[name]);
+    svg.append(path);
+    return svg;
+}
+
+const storage = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch {} },
+    clearAuth() { try { localStorage.removeItem("token"); localStorage.removeItem("lastAuthCheck"); } catch {} }
+};
+let strings = {};
+const t = key => strings[key] ?? key;
+function translate() {
+    document.querySelectorAll("[i18n]").forEach(node => node.textContent = t(node.getAttribute("i18n")));
+    document.querySelectorAll("[data-label]").forEach(node => node.setAttribute("aria-label", t(node.dataset.label)));
+    const title = document.querySelector("h1");
+    if (title) document.title = title.textContent + " · PandaGarage";
+}
+
+async function request(url, options = {}, timeout = 7000) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeout);
+    try {
+        const response = await fetch(url, {...options, signal:abort.signal});
+        if (!response.ok) throw Object.assign(Error(url), {status:response.status});
+        return await response.text();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function loginRequired() {
+    storage.clearAuth();
+    location.replace("/auth?r=" + encodeURIComponent(location.pathname + location.hash));
+}
+async function api(path, body, method = body === undefined ? "GET" : "POST", timeout) {
+    const headers = {};
+    const token = storage.get("token");
+    if (token && page !== "auth" && page !== "captive") headers.Authorization = token;
+    if (path === "control") headers["X-Access-Source"] = "webui";
+    if (body && !(body instanceof FormData)) body = new URLSearchParams(body);
+    try {
+        return await request("/api/" + path, {method, headers, body, cache:"no-store"}, timeout);
+    } catch (error) {
+        if (error.status === 403 && page !== "auth") loginRequired();
+        throw error;
+    }
+}
+async function getData(path, timeout) {
+    return JSON.parse(await api(path, undefined, "GET", timeout));
+}
+
+let language;
+async function loadLanguage(code) {
+    strings = JSON.parse(await request("/assets/js/i18n/" + code + ".json"));
+    language = document.documentElement.lang = code;
+    translate();
+    $("language").value = code;
+    $("locale").textContent = code.toUpperCase();
+}
+
+function notice(message = "", error = false) {
+    const box = $("notice");
+    box.hidden = !message;
+    box.classList.toggle("error", error);
+    box.textContent = message;
+}
+function failed(error) {
+    notice(t(error.status === 503 ? "busy" : "request-failed"), true);
+}
+async function action(button, handler) {
+    if (button.disabled) return;
+    button.disabled = true;
+    notice();
+    try { await handler(); }
+    catch (error) { failed(error); }
+    finally { button.disabled = false; }
+}
+
+function header() {
+    const bar = document.createElement("header");
+    bar.innerHTML = '<div class="wrap"><a class="brand" href="/"><img src="/assets/img/icon.svg" width="36" height="33" alt="">PandaGarage</a><label class="locale" data-icon="globe"><span id="locale"></span><select id="language" data-label="input-device-language"></select></label></div>';
+    document.body.prepend(bar);
+    if (!["auth", "captive", "404"].includes(page)) {
+        const nav = document.createElement("nav");
+        for (const name of ["dashboard", "info", "logs", "settings"]) {
+            const link = document.createElement("a");
+            link.href = name === "dashboard" ? "/" : "/" + name;
+            const label = document.createElement("span");
+            label.setAttribute("i18n", "nav-" + name);
+            link.append(icon(name), label);
+            if (name === page || (name === "settings" && location.pathname.startsWith("/settings"))) {
+                link.setAttribute("aria-current", "page");
+            }
+            nav.append(link);
+        }
+        $("language").parentElement.before(nav);
+    }
+    for (const select of document.querySelectorAll("#language,select[name=lang]")) {
+        for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code));
+    }
+    $("language").onchange = async event => {
+        const code = event.target.value;
+        event.target.disabled = true;
+        try {
+            await loadLanguage(code);
+            storage.set("lang", code);
+            if (page === "info" || page === "logs") location.reload();
+            else document.dispatchEvent(new Event("translated"));
+        } catch (error) {
+            event.target.value = language;
+            failed(error);
+        } finally { event.target.disabled = false; }
+    };
+    document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
+    document.querySelectorAll("input[type=password]").forEach(input => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "reveal";
+        button.dataset.label = "pwd-visibility";
+        button.setAttribute("aria-pressed", "false");
+        button.append(icon("eye"));
+        button.onclick = () => {
+            const reveal = input.type === "password";
+            input.type = reveal ? "text" : "password";
+            button.setAttribute("aria-pressed", reveal);
+        };
+        input.after(button);
+    });
+    const msg = document.createElement("div");
+    msg.id = "notice";
+    msg.hidden = true;
+    msg.setAttribute("role", "status");
+    document.body.append(msg);
+    msg.onclick = () => notice();
+}
+
+async function start() {
+    header();
+    const code = storage.get("lang") || navigator.language.split("-")[0];
+    const translation = loadLanguage(Object.keys(languages).includes(code) ? code : "en").catch(() => loadLanguage("en"));
+    const publicPage = ["auth", "captive", "404"].includes(page);
+    const verify = !publicPage && (!storage.get("token") || Date.now() - Number(storage.get("lastAuthCheck")) > 300000);
+    try {
+        await Promise.all([translation, verify && api("auth", null)]);
+        if (verify && storage.get("token")) storage.set("lastAuthCheck", Date.now());
+        document.body.classList.remove("loading");
+        if (page === "auth") {
+            $("reason").hidden = !location.search;
+            $("login").onsubmit = event => {
+                event.preventDefault();
+                action($("btn-login"), async () => {
+                    let result;
+                    try { result = JSON.parse(await api("auth", {pwd:$("auth_login").value})); }
+                    catch (error) {
+                        if (error.status !== 401) throw error;
+                        $("auth_login").value = "";
+                        $("reason").hidden = true;
+                        notice(t("alert-wrong-pwd"), true);
+                        return;
+                    }
+                    storage.set("token", result.token);
+                    storage.set("lastAuthCheck", Date.now());
+                    if (storage.get("token") !== result.token) return notice(t("storage-error"), true);
+                    const target = new URL(new URLSearchParams(location.search).get("r") || "/", location.origin);
+                    location.replace(target.origin === location.origin ? target.href : "/");
+                });
+            };
+        }
+        return true;
+    } catch (error) {
+        if (error.status === 403) return false;
+        document.body.classList.remove("loading");
+        document.querySelector("main").replaceChildren();
+        const retry = document.createElement("button");
+        retry.textContent = strings.retry || "Retry";
+        retry.onclick = () => location.reload();
+        document.querySelector("main").append(strings["request-failed"] || "Connection failed", " ", retry);
+        return false;
+    }
+}
+
+const ready = start();

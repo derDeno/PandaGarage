@@ -9,6 +9,8 @@
 #include "hcp_statistics.h"
 
 enum class HcpPause : uint8_t { Idle, Requested, Sent, Confirmed, Timeout, Disabled, Offline };
+enum class HcpHint : uint8_t { Unknown, Off, On };
+
 inline const char *pauseName(HcpPause state) {
     switch (state) {
         case HcpPause::Requested: return "requested";
@@ -56,6 +58,14 @@ struct HcpSession {
     uint16_t flags = 0;
     uint64_t readySince = 0, closedSince = 0;
     bool stationary = false;
+
+    // Both bits have also been observed in normal operation. They carry no fault code.
+    bool actuatorHint() const { return (flags & 0x3000) != 0; }
+
+    HcpHint liveHint(uint64_t now) const {
+        if (pause != HcpPause::Idle || !link.statusFresh(now)) return HcpHint::Unknown;
+        return actuatorHint() ? HcpHint::On : HcpHint::Off;
+    }
 
     bool readingDiagnostics() const { return faults.reading() || driveClock.reading() || statistics.reading(); }
 

@@ -397,12 +397,14 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         return model;
     }
 
-    bool statusFresh() {
+    HcpHint driveHint() {
         portENTER_CRITICAL(&mux);
-        bool fresh = link.statusFresh(nowMs()) && pause == HcpPause::Idle;
+        const auto hint = liveHint(nowMs());
         portEXIT_CRITICAL(&mux);
-        return fresh;
+        return hint;
     }
+
+    bool statusFresh() { return driveHint() != HcpHint::Unknown; }
 
     void diagnostics(JsonObject out, bool includeSerial = false) {
         HcpSample frozen[HcpHistory::count];
@@ -424,6 +426,7 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         const bool persisted = identity.serial[0] && strcmp(identity.serial, savedSerial) == 0;
         const bool manual = !readingDiagnostics() && !identity.wanted && !updateInProgress && canReadIdentity(now);
         const auto bits = flags;
+        const bool hint = actuatorHint();
         const auto last = lastPause;
         const auto phase = pause;
         const auto losses = history.losses;
@@ -468,7 +471,7 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         }
         if (snapshot.lastStatus) {
             out["driveFlags"] = bits;
-            out["actuatorHint"] = (bits & 0x3000) != 0;
+            out["actuatorHint"] = hint;
         }
         // The flag is not an error code. Do not infer the current fault
         // from the newest historical record, even on a fresh connection.

@@ -28,6 +28,14 @@ For comprehensive information on getting started and the features supported by t
 
 [Documentation found here](https://derdeno.github.io/PandaGarage/)
 
+## WebUI development
+
+Edit the UTF-8 files in `data/`. Each page shares `assets/js/app.js` and `assets/css/ui.css`. The dashboard uses `/api/events` for live changes and `/api/status` for snapshots. Language files live in `assets/js/i18n/`.
+
+Run `pio run -e HW-2 -t buildfs` from this directory, substituting `HW-1` for the first hardware revision. PlatformIO runs `pack_ui.py` to prepare a compressed copy in `.pio/build/HW-2/webui/`. ESPAsyncWebServer serves these files at their original URLs. The build prints the total file payload. The size of `littlefs.bin` always matches the partition size.
+
+Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_WEBROOT` to the prepared directory to test gzip delivery. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Node is only needed for browser tests.
+
 
 ## Where to buy?
 If you prefer a pre-assembled PCB with pre-installed firmware, ready to run in under a minute, visit my store here:

@@ -13,6 +13,7 @@
 extern AppConfig appConfig;
 
 AsyncMqttClient mqttClientHa;
+static String driveHintTopic;
 bool configSent = false;
 bool mqttInitState = false;
 bool mqttConnectInProgress = false;
@@ -627,6 +628,9 @@ bool mqttHaSetup() {
     }
 
     mqttClientHa.setClientId(appConfig.name);
+    // AsyncMqttClient keeps the topic pointer. Expire the live hint on connection loss.
+    driveHintTopic = String("pandagarage/") + appConfig.name + "/drive_hint/state";
+    mqttClientHa.setWill(driveHintTopic.c_str(), 1, true, "None");
     mqttClientHa.setServer(appConfig.haIp, appConfig.haPort);
     mqttClientHa.setCredentials(appConfig.haUser, appConfig.haPwd);
     mqttClientHa.onMessage(onMqttMessage);
@@ -638,7 +642,8 @@ bool mqttHaSetup() {
 
 // These diagnostic entities share the controller's existing device ID.
 bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bool jsonState,
-                          const char *unit = nullptr, const char *deviceClass = nullptr) {
+                          const char *unit = nullptr, const char *deviceClass = nullptr,
+                          const char *component = "sensor") {
     const String base = String("pandagarage/") + appConfig.name;
     const String stateTopic = base + "/" + id + "/state";
     JsonDocument sensor;
@@ -658,7 +663,7 @@ bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bo
         sensor["val_tpl"] = "{{ value_json.state }}";
         sensor["json_attr_t"] = stateTopic;
     }
-    const String topic = String("homeassistant/sensor/") + appConfig.name + "/" + id + "/config";
+    const String topic = String("homeassistant/") + component + "/" + appConfig.name + "/" + id + "/config";
     String payload;
     return !sensor.overflowed() && serializeJson(sensor, payload) &&
            mqttClientHa.publish(topic.c_str(), 0, true, payload.c_str());
@@ -681,6 +686,22 @@ void mqttHaSyncDriveModel(bool firstConnectionTick) {
     if (lastModel && !strcmp(model, lastModel)) return;
     const String topic = String("pandagarage/") + appConfig.name + "/drive_model/state";
     if (mqttClientHa.publish(topic.c_str(), 0, true, model)) lastModel = model;
+}
+
+void mqttHaSyncDriveHint(bool firstConnectionTick) {
+    static bool discovered = false, published = false;
+    static HcpHint previous = HcpHint::Unknown;
+    if (firstConnectionTick) discovered = published = false;
+    if (!discovered)
+        discovered = mqttHaDriveDiscovery("drive_hint", "Drive Hint", "mdi:alert-outline",
+                                          false, nullptr, nullptr, "binary_sensor");
+    const auto hint = hoermannEngine->driveHint();
+    if (published && previous == hint) return;
+    const char *payload = hint == HcpHint::Unknown ? "None" : hint == HcpHint::On ? "ON" : "OFF";
+    if (mqttClientHa.publish(driveHintTopic.c_str(), 1, true, payload)) {
+        previous = hint;
+        published = true;
+    }
 }
 
 const char *mqttHaFaultDescription(uint8_t code) {
@@ -782,6 +803,7 @@ void mqttHaLoop() {
     const bool firstConnectionTick = !mqttInitState;
     mqttInitState = true;
     mqttHaSyncDriveModel(firstConnectionTick);
+    mqttHaSyncDriveHint(firstConnectionTick);
     mqttHaSyncLastFault(firstConnectionTick);
     mqttHaSyncStatistics(firstConnectionTick);
 

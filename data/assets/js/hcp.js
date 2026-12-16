@@ -1,9 +1,46 @@
-// The Info page is also usable with an older firmware or an unreachable board.
-document.addEventListener("DOMContentLoaded", async () => {
-    const root = document.getElementById("hcp-diagnostics");
-    if (!root) return;
-    await translationsReady;
-    const t = key => translateString("hcp-" + key);
+"use strict";
+
+async function deviceInfo() {
+    const target = $("info");
+    try {
+        const data = await getData("info");
+        const minutes = Math.floor(data.uptime / 60000);
+        const uptime = Math.floor(minutes / 1440) + " d " + Math.floor(minutes / 60) % 24 + " h " + minutes % 60 + " min";
+        const date = data.time ? new Date(data.time * 1000).toLocaleString(language) : null;
+        const groups = [
+            {"device-name":data.name || data.hostname, "wifi-strength":data.rssi + " dBm", ip:data.ip, mac:data.mac,
+             uptime, "local-time":date, "restart-reason":data.restartReason},
+            {"version-fw":data.version_fw, "version-fs":data.version_fs, "version-hw":data.version_hw, serial:data.sn}
+        ];
+        for (const fields of groups) {
+            const list = document.createElement("dl");
+            for (const [key, value] of Object.entries(fields)) {
+                if (value === undefined) continue;
+                const row = document.createElement("div");
+                const title = document.createElement("dt");
+                title.textContent = t("text-" + key);
+                const field = document.createElement("dd");
+                field.textContent = value || "—";
+                if (key === "serial" && value) {
+                    const link = document.createElement("a");
+                    link.href = "https://derdeno.github.io/PandaGarage/serialnumber/?sn=" + encodeURIComponent(value);
+                    link.textContent = t("verify");
+                    field.append(" ", link);
+                }
+                row.append(title, field);
+                list.append(row);
+            }
+            target.append(list);
+        }
+    } catch { target.textContent = t("request-failed"); }
+    finally { target.classList.remove("busy"); }
+}
+
+ready.then(ok => {
+    if (!ok) return;
+    deviceInfo();
+    const root = $("hcp-diagnostics");
+    const t = key => strings["hcp-" + key] || key;
     const add = (parent, tag, classes, text = "") => {
         const node = document.createElement(tag);
         node.className = classes;
@@ -11,65 +48,96 @@ document.addEventListener("DOMContentLoaded", async () => {
         parent.appendChild(node);
         return node;
     };
-    const header = add(root, "div", "d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3");
-    add(header, "h4", "card-title mb-0", t("title"));
-    const badge = add(header, "span", "badge text-bg-secondary text-wrap", "…");
+    const header = add(root, "div", "inline");
+    add(header, "h2", "", t("title"));
+    const badgeStyle = "badge ";
+    const badge = add(header, "span", badgeStyle + "muted", "…");
     badge.setAttribute("role", "status");
-    const autoRefresh = add(root, "p", "small text-body-secondary mb-3");
+    const toggle = add(header, "div", "switch expert");
+    const expert = add(toggle, "input", "");
+    expert.type = "checkbox";
+    expert.id = "hcp-expert-mode";
+    expert.setAttribute("role", "switch");
+    add(toggle, "label", "", t("expertMode")).htmlFor = expert.id;
+    expert.addEventListener("change", () => {
+        root.classList.toggle("show-expert", expert.checked);
+        refresh();
+    });
+
+    const autoRefresh = add(root, "p", "hcp-expert-only small muted");
     autoRefresh.id = "hcp-auto-refresh";
     autoRefresh.hidden = true;
-    const grid = add(root, "div", "row gx-0 gy-3");
+    const overview = add(root, "div", "grid");
+    overview.hidden = true;
+    const grid = add(root, "div", "hcp-expert-only grid");
     const ages = ["lastByteMs", "lastFrameMs", "lastStatusMs", "lastPollMs", "lastScanMs", "lastRecoveryMs"];
     const counters = ["crcErrors", "uartErrors", "malformedFrames", "recoveries", "expiredCommands", "rejectedCommands"];
     const values = {};
     const product = ["driveModel", "driveArticleNumber", "driveRevision"];
-    const drive = [...product, "driveFirmware", "driveSerial", "profile", "address", "driveFlags", "lastPause"];
+    const drive = [...product, "driveSerial", "driveFirmware"];
+    const bus = ["profile", "address", "lastPause"];
     const timing = ["responseUs", "maxResponseUs", "over10ms", "over20ms", "over50ms", "droppedReplies", "losses"];
-    const extended = [];
-    for (const [heading, fields] of [["drive", drive], ["timing", timing], ["activity", ages], ["sinceBoot", counters]]) {
-        const col = add(grid, "div", "col-12 col-lg-6 " + (fields === ages || fields === drive ? "pe-lg-4" : "ps-lg-4"));
-        if (fields === drive || fields === timing) {
-            col.hidden = true;
-            extended.push(col);
-        }
-        add(col, "h6", "text-body-secondary mb-1", t(heading));
-        const list = add(col, "dl", "mb-0");
+    function column(parent, heading, fields) {
+        const col = add(parent, "div", "facts");
+        add(col, "h3", "", t(heading));
+        if (!fields) return col;
+        const list = add(col, "dl", "");
         for (const field of fields) {
-            const serial = field === "driveSerial";
-            const wide = serial || field === "driveModel";
-            const row = add(list, "div", "d-flex justify-content-between py-2 border-bottom " +
-                (wide ? "flex-column flex-sm-row gap-sm-2" : "gap-2"));
-            add(row, "dt", "fw-normal", field.startsWith("over") ? "> " + field.slice(4, -2) + " ms" : t(field));
-            const value = add(row, "dd", "text-break mb-0 " +
-                (serial ? "text-sm-end fw-normal" : "text-end fw-semibold"), "—");
-            value.style.fontVariantNumeric = "tabular-nums";
-            if (field === "driveModel") value.className = "text-break mb-0 text-sm-end fw-semibold";
-            values[field] = value;
+            const row = add(list, "div", "");
+            add(row, "dt", "", field.startsWith("over") ? "> " + field.slice(4, -2) + " ms" : t(field));
+            values[field] = add(row, "dd", "", "—");
         }
+        return col;
     }
-    const statistics = add(extended[0], "div", "py-2 border-bottom");
+    const driveColumn = column(overview, "drive", drive);
+    values.driveArticleNumber.parentElement.classList.add("hcp-expert-only");
+    const operation = column(overview, "operation");
+    const busColumn = column(grid, "bus", bus);
+    const timingColumn = column(grid, "timing", timing);
+    busColumn.hidden = timingColumn.hidden = true;
+    column(grid, "activity", ages);
+    column(grid, "sinceBoot", counters);
+
+    const statistics = add(operation, "div", "");
     statistics.id = "hcp-statistics";
     statistics.hidden = true;
     function statisticRow(label) {
-        const row = add(statistics, "div", "d-flex flex-wrap justify-content-between gap-2 mb-1");
+        const row = add(statistics, "div", "fact");
         add(row, "span", "", t(label));
-        const value = add(row, "span", "fw-semibold", "—");
+        const value = add(row, "span", "bold", "—");
         value.style.fontVariantNumeric = "tabular-nums";
         return value;
     }
     const cycles = statisticRow("doorCycles");
     const hours = statisticRow("operatingHours");
-    const statsControls = add(statistics, "div", "d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2");
-    const readStats = add(statsControls, "button", "btn btn-sm btn-outline-primary", t("statsRead"));
+    const statsDetails = add(statistics, "div", "hcp-expert-only");
+    const statsControls = add(statsDetails, "div", "inline space");
+    const readStats = add(statsControls, "button", "", t("statsRead"));
     readStats.id = "hcp-read-statistics";
     readStats.type = "button";
     readStats.disabled = true;
-    const statsAge = add(statsControls, "small", "text-body-secondary");
-    const statsState = add(statistics, "div", "small text-body-secondary mt-1");
+    const statsAge = add(statsControls, "small", "muted");
+    const statsState = add(statsDetails, "div", "small muted space");
     statsState.setAttribute("role", "status");
-    const statsError = add(statistics, "div", "small text-danger");
+    const statsError = add(statsDetails, "div", "small danger");
     statsError.setAttribute("role", "alert");
-    const number = new Intl.NumberFormat(localStorage.getItem("lang") || "en");
+    const locale = language;
+    const number = new Intl.NumberFormat(locale);
+    const driveDate = new Intl.DateTimeFormat(locale, {
+        day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"
+    });
+    function showDriveTime(node, driveTime) {
+        if (!driveTime) {
+            node.removeAttribute("datetime");
+            node.textContent = "—";
+            return;
+        }
+        // Keep the drive's local clock and calendar day independent of the browser time zone.
+        const [day, time] = driveTime.split("T");
+        node.dateTime = driveTime;
+        node.textContent = time + " " + driveDate.format(new Date(day + "T00:00:00Z"));
+    }
+
     let readingStats = false;
     function showStatistics(data) {
         const sample = data.driveStatistics;
@@ -87,21 +155,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!posting && sample.phase === "failed") statsError.textContent = t("statsFailed");
         else if (statsError.textContent === t("statsFailed")) statsError.textContent = "";
     }
-    const clock = add(extended[0], "div", "py-2 border-bottom");
+    const clock = add(operation, "div", "fact-time");
     clock.hidden = true;
-    const clockRow = add(clock, "div", "d-flex flex-wrap justify-content-between gap-2");
+    const clockRow = add(clock, "div", "actions");
     add(clockRow, "span", "", t("driveClock"));
-    const clockValue = add(clockRow, "time", "fw-semibold", "—");
+    const clockValue = add(clockRow, "time", "bold", "—");
     clockValue.style.fontVariantNumeric = "tabular-nums";
-    const clockControls = add(clock, "div", "d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2");
-    const readClock = add(clockControls, "button", "btn btn-sm btn-outline-primary", t("clockRead"));
+    const clockDetails = add(clock, "div", "hcp-expert-only");
+    const clockControls = add(clockDetails, "div", "inline space");
+    const readClock = add(clockControls, "button", "", t("clockRead"));
     readClock.id = "hcp-read-clock";
     readClock.type = "button";
     readClock.disabled = true;
-    const clockAge = add(clockControls, "small", "text-body-secondary");
-    const clockState = add(clock, "div", "small text-body-secondary mt-1");
+    const clockAge = add(clockControls, "small", "muted");
+    const clockState = add(clockDetails, "div", "small muted space");
     clockState.setAttribute("role", "status");
-    const clockError = add(clock, "div", "small text-danger");
+    const clockError = add(clockDetails, "div", "small danger");
     clockError.setAttribute("role", "alert");
     let readingClock = false;
     function showClock(data) {
@@ -110,19 +179,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         clock.hidden = !sample?.supported;
         if (clock.hidden) return;
         readClock.disabled = posting || readingClock || !data.ready || !data.statusFresh || !sample.canRead;
-        // The drive supplies local calendar fields without a time zone. Never adjust them to browser time.
-        if (sample.driveTime) {
-            const [day, time] = sample.driveTime.split("T");
-            const date = new Date(day + "T00:00:00Z");
-            const locale = localStorage.getItem("lang") || "en";
-            clockValue.dateTime = sample.driveTime;
-            clockValue.textContent = date.toLocaleDateString(locale, {
-                day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"
-            }) + " · " + time;
-        } else {
-            clockValue.removeAttribute("datetime");
-            clockValue.textContent = "—";
-        }
+        showDriveTime(clockValue, sample.driveTime);
         clockAge.textContent = sample.ageMs == null ? "" : t("faultAge").replace("{age}", age(sample.ageMs));
         clockState.textContent = readingClock ? t("clockReading") :
             !posting && readClock.disabled ? t("faultBusy") : "";
@@ -130,29 +187,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!posting && sample.phase === "failed") clockError.textContent = t("clockFailed");
         else if (clockError.textContent === t("clockFailed")) clockError.textContent = "";
     }
-    const hint = add(extended[0], "p", "small text-body-secondary mt-2 mb-0", t("hint"));
-    const faults = add(root, "details", "mt-3");
+    const hint = add(busColumn, "p", "small muted space", t("hint"));
+    const faults = add(root, "details", "space");
     faults.id = "hcp-faults";
     faults.hidden = true;
-    const faultTitle = add(faults, "summary", "fw-semibold");
-    const controls = add(faults, "div", "mt-3");
-    const readFaults = add(controls, "button", "btn btn-sm btn-outline-primary", t("faultRead"));
+    const faultTitle = add(faults, "summary", "bold");
+    const controls = add(faults, "div", "space");
+    const readFaults = add(controls, "button", "", t("faultRead"));
     readFaults.id = "hcp-read-faults";
     readFaults.type = "button";
     readFaults.disabled = true;
-    const faultState = add(controls, "div", "small text-body-secondary mt-2");
+    const faultState = add(controls, "div", "small muted space");
     faultState.setAttribute("role", "status");
-    const faultError = add(controls, "div", "small text-danger");
+    const faultError = add(controls, "div", "small danger");
     faultError.setAttribute("role", "alert");
-    const faultNote = add(faults, "p", "small text-body-secondary my-2");
-    const faultList = add(faults, "ol", "list-unstyled mb-0");
+    const faultNote = add(faults, "p", "small muted space");
+    const faultList = add(faults, "ol", "");
+    let openHistory = location.hash === "#hcp-faults";
     let lastList, readingFaults = false;
     function showFaults(data) {
         const fresh = data.ready && data.statusFresh;
         hint.hidden = !data.profile || data.activeFaultCode === undefined && !data.actuatorHint;
         hint.textContent = t(!fresh ? "offline" : data.actuatorHint ? "faultHint" : "noFaultHint");
-        hint.classList.toggle("text-warning-emphasis", Boolean(fresh && data.actuatorHint));
-        hint.classList.toggle("text-body-secondary", !fresh || !data.actuatorHint);
+        hint.classList.toggle("warning", Boolean(fresh && data.actuatorHint));
+        hint.classList.toggle("muted", !fresh || !data.actuatorHint);
         const history = data.faultHistory;
         readingFaults = history?.phase === "reading";
         faults.hidden = !Array.isArray(history?.entries);
@@ -169,45 +227,46 @@ document.addEventListener("DOMContentLoaded", async () => {
         const rows = [...history.entries].sort((a, b) =>
             (b.driveTime || "").localeCompare(a.driveTime || "") || a.slot - b.slot);
         faultTitle.textContent = t("faults") + (rows.length ? " (" + rows.length + ")" : "");
+        if (openHistory) {
+            openHistory = false;
+            faults.open = true;
+            requestAnimationFrame(() => faults.scrollIntoView());
+        }
         faultNote.textContent = history.ageMs == null ? t("faultWait") :
             !rows.length ? t("faultEmpty") + " · " + t("faultAge").replace("{age}", age(history.ageMs)) :
-            t("faultAge").replace("{age}", age(history.ageMs)) + " · " + t("faultSource");
+            t("faultSource").replace("{age}", age(history.ageMs));
         const stamp = JSON.stringify(rows);
         if (stamp === lastList) return;
         lastList = stamp;
         faultList.replaceChildren();
         const byte = n => n.toString(16).toUpperCase().padStart(2, "0");
         for (const record of rows) {
-            const row = add(faultList, "li", "border-top py-2");
+            const row = add(faultList, "li", "fact-time");
             row.dataset.slot = record.slot;
-            const line = add(row, "div", "d-flex flex-wrap gap-2 justify-content-between align-items-center");
+            const line = add(row, "div", "inline");
             const code = byte(record.code);
-            const codes = add(line, "span", "d-flex align-items-center gap-2");
-            add(codes, "span", "badge text-bg-secondary", t("faultCode") + " " + code);
-            add(codes, "span", "small text-body-secondary", t("faultDetail") + " " + byte(record.detail));
-            const when = add(line, "time", "small text-body-secondary");
-            // The drive reports local calendar fields, with no timezone.
-            if (record.driveTime) {
-                when.dateTime = record.driveTime;
-                when.textContent = record.driveTime.replace("T", " ");
-            } else when.textContent = "—";
-            add(row, "div", "mt-1", t([3, 4, 5, 7].includes(record.code) ? "fault" + code : "faultUnknown"));
+            const codes = add(line, "span", "inline");
+            add(codes, "span", "badge muted", t("faultCode") + " " + code);
+            add(codes, "span", "small muted", t("faultDetail") + " " + byte(record.detail));
+            const when = add(line, "time", "small muted");
+            showDriveTime(when, record.driveTime);
+            add(row, "div", "space", t([3, 4, 5, 7].includes(record.code) ? "fault" + code : "faultUnknown"));
         }
     }
-    const readout = add(extended[0], "div", "mt-3");
+    const readout = add(driveColumn, "div", "hcp-expert-only space");
     readout.hidden = true;
-    const reread = add(readout, "button", "btn btn-sm btn-outline-primary", t("refresh"));
+    const reread = add(readout, "button", "", t("refresh"));
     reread.id = "hcp-refresh";
     reread.type = "button";
-    const note = add(readout, "div", "small text-body-secondary mt-2");
+    const note = add(readout, "div", "small muted space");
     note.setAttribute("role", "status");
-    const error = add(readout, "div", "small text-danger");
+    const error = add(readout, "div", "small danger");
     error.setAttribute("role", "alert");
-    const trace = add(root, "details", "mt-3");
+    const trace = add(root, "details", "hcp-expert-only space");
     trace.hidden = true;
-    const title = add(trace, "summary", "fw-semibold", t("identity"));
-    const traceInfo = add(trace, "div", "small text-body-secondary my-2 d-flex flex-wrap column-gap-3");
-    const log = add(add(trace, "div", "table-responsive"), "table", "table table-sm small mb-0");
+    const title = add(trace, "summary", "bold", t("identity"));
+    const traceInfo = add(trace, "div", "small muted space inline");
+    const log = add(add(trace, "div", "table-responsive"), "table", "");
     const labels = add(add(log, "thead", ""), "tr", "");
     for (const label of ["ms", "HCP2", "#", "Bytes", t("result")]) add(labels, "th", "", label);
     const entries = add(log, "tbody", "");
@@ -220,8 +279,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (data.driveSerial) {
             const cached = data.driveSerialSource === "cached";
             const sourceField = cached && data.driveModel ? values.driveModel : values.driveSerial;
-            add(sourceField, "span", "d-block small fw-normal " +
-                (cached ? "text-warning-emphasis" : "text-success"), t(cached ? "cached" : "live"));
+            add(sourceField, "span", "hcp-expert-only sub small " +
+                (cached ? "warning" : "online"), t(cached ? "cached" : "live"));
         }
         reread.disabled = posting || readingFaults || !q.canRefresh;
         const state = q.phase === "serial" ? (q.hasFirstPart ? "partial" : "readingSN") :
@@ -249,20 +308,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (posting || button.disabled) return;
         posting = reread.disabled = readFaults.disabled = readClock.disabled = readStats.disabled = true;
         message.textContent = "";
-        const token = localStorage.getItem("token");
-        const abort = new AbortController();
-        const limit = setTimeout(() => abort.abort(), 5000);
         try {
-            const response = await fetch("/api/hcp/" + path, {
-                method: "POST", headers: token ? {Authorization: token} : {}, signal: abort.signal
-            });
-            if (response.status !== 202) throw Error();
+            const result = JSON.parse(await api("hcp/" + path, null, "POST", 5000));
+            if (result.status !== "queued") throw Error();
             status.hidden = false;
             status.textContent = pendingText;
         } catch {
             message.textContent = t("readFailed");
         } finally {
-            clearTimeout(limit);
             posting = false;
             refresh();
         }
@@ -275,22 +328,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         startRead(readClock, "clock", clockError, clockState, t("clockReading")));
     readFaults.addEventListener("click", () =>
         startRead(readFaults, "faults", faultError, faultState, t("faultReading").replace("{n}", 0)));
-    const history = add(root, "details", "mt-3");
+    const history = add(root, "details", "hcp-expert-only space");
     history.hidden = true;
-    const summary = add(history, "summary", "fw-semibold");
-    const table = add(add(history, "div", "table-responsive"), "table", "table table-sm text-end text-nowrap mb-0");
+    const summary = add(history, "summary", "bold");
+    const table = add(add(history, "div", "table-responsive"), "table", "");
     const head = add(add(table, "thead", ""), "tr", "");
     for (const label of ["s", t("status"), t("polls"), "Max µs", "CRC", "UART", t("invalid"), t("drop")])
         add(head, "th", "", label);
     const body = add(table, "tbody", "");
     function showDiagnostics(data) {
         const stats = data.driveStatistics?.autoRefreshMinutes;
-        const clock = data.driveClock?.autoRefreshMinutes;
+        const clockMinutes = data.driveClock?.autoRefreshMinutes;
         const faults = data.faultHistory?.autoRefreshMinutes;
         const validInterval = n => Number.isInteger(n) && n > 0;
-        if ([stats, clock, faults].every(validInterval)) {
+        if ([stats, clockMinutes, faults].every(validInterval)) {
             autoRefresh.textContent = t("refreshSchedule").replace("{stats}", stats)
-                .replace("{clock}", clock).replace("{faults}", faults);
+                .replace("{clock}", clockMinutes).replace("{faults}", faults);
             autoRefresh.hidden = false;
         } else {
             // Earlier builds reported one shared interval.
@@ -300,20 +353,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         showStatistics(data);
         showClock(data);
         showFaults(data);
-        for (const col of extended) col.hidden = !data.profile;
+        overview.hidden = busColumn.hidden = timingColumn.hidden = !data.profile;
+        operation.hidden = statistics.hidden && clock.hidden;
         history.hidden = !data.beforeLoss?.length;
         if (!data.profile) {
             readout.hidden = trace.hidden = true;
             return;
         }
-        const hex = (v, n) => "0x" + v.toString(16).toUpperCase().padStart(n, "0");
         values.profile.textContent = data.profile === "gateway" ? "IoT Gateway (0x2E)" : "UAP 1 (0x05)";
-        values.address.textContent = hex(data.address, 2);
+        values.address.textContent = "0x" + data.address.toString(16).toUpperCase().padStart(2, "0");
         // Earlier firmware and anonymous responses omit the product fields.
         for (const field of product) {
             const row = values[field].parentElement;
             row.hidden = data[field] === undefined;
-            row.classList.toggle("d-flex", !row.hidden);
             const unknown = field === "driveModel" && data.driveSerial;
             values[field].textContent = data[field] || (unknown ? t("modelUnknown") : "—");
         }
@@ -321,8 +373,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         const serial = data.driveSerial || "—";
         const revision = /B[0-9]+$/i.exec(serial);
         values.driveSerial.textContent = revision ? serial.slice(0, revision.index) : serial;
-        if (revision) add(values.driveSerial, "strong", "fw-bold text-nowrap", revision[0]);
-        values.driveFlags.textContent = data.driveFlags == null ? "—" : hex(data.driveFlags, 4);
+        if (revision) add(values.driveSerial, "strong", "", revision[0]);
         values.lastPause.textContent = data.lastPause === "idle" ? "—" : t(data.lastPause);
         for (const key of timing) {
             values[key].textContent = key.endsWith("Us") ? (data[key] ? data[key] + " µs" : "—") : data[key];
@@ -340,7 +391,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 add(row, "td", "", bin[key]);
         }
     }
-    const footer = add(root, "div", "d-flex flex-wrap justify-content-between mt-3 gap-2 small text-body-secondary");
+    const footer = add(root, "div", "hcp-expert-only inline small");
     const queue = add(footer, "span", "");
     const update = add(footer, "span", "");
     function age(ms) {
@@ -356,16 +407,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         clearTimeout(timer);
         if (document.hidden || loading) return;
         loading = true;
-        const abort = new AbortController();
-        const timeout = setTimeout(() => abort.abort(), 4000);
         try {
-            const token = localStorage.getItem("token");
-            const headers = token ? {Authorization: token} : {};
-            const response = await fetch("/api/hcp", {headers, cache: "no-store", signal: abort.signal});
-            if (!response.ok) throw Error();
-            const data = await response.json();
+            const data = await getData("hcp", 4000);
             if (!["ok", "no_rx", "no_frame", "no_status", "no_poll"].includes(data.state)) throw Error();
-            badge.className = "badge text-wrap " + (data.ready ? "text-bg-success" : "text-bg-warning");
+            badge.className = badgeStyle + (data.ready ? "online" : "warning");
+            badge.classList.toggle("hcp-expert-only", Boolean(data.profile && data.ready));
             badge.textContent = t(data.state);
             for (const key of ages) values[key].textContent = age(data[key]);
             for (const key of counters) values[key].textContent = data[key];
@@ -374,16 +420,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             update.textContent = t("updated") + " " + new Date().toLocaleTimeString();
         } catch {
             readingStats = readingClock = readingFaults = false;
-            badge.className = "badge text-bg-danger text-wrap";
+            badge.className = badgeStyle + "danger";
             badge.textContent = t("unavailable");
             for (const node of Object.values(values)) node.textContent = "—";
             autoRefresh.hidden = true;
-            statistics.hidden = clock.hidden = hint.hidden = faults.hidden = history.hidden = readout.hidden = trace.hidden = true;
+            overview.hidden = operation.hidden = hint.hidden = faults.hidden = history.hidden = readout.hidden = trace.hidden = true;
             queue.textContent = "";
         } finally {
-            clearTimeout(timeout);
             loading = false;
-            if (!document.hidden) timer = setTimeout(refresh, readingStats || readingClock || readingFaults ? 400 : 2000);
+            if (!document.hidden) timer = setTimeout(refresh, readingStats || readingClock || readingFaults ? 500 : expert.checked ? 2500 : 10000);
         }
     }
     document.addEventListener("visibilitychange", refresh);
