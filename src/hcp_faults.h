@@ -1,9 +1,9 @@
 #pragma once
 
 #include <stdint.h>
-#include <stdio.h>
+#include "hcp_calendar.h"
 
-// B6 history. Manual reads run from 0 to 9, passive app bursts from 9 to 0.
+// B6 history. Board reads run from 0 to 9, passive app bursts from 9 to 0.
 // Only one writer may fill the staging buffer. Publish only complete snapshots.
 struct HcpFaults {
     static constexpr uint8_t SLOTS = 10;
@@ -13,14 +13,7 @@ struct HcpFaults {
 
         bool empty() const { return !code && !detail && !packed; }
 
-        bool formatDate(char (&date)[17]) const {
-            if (!validDate()) return false;
-            const unsigned word = packed;
-            snprintf(date, sizeof(date), "%04u-%02u-%02uT%02u:%02u",
-                     2000 + (word >> 20), (word >> 16) & 15, (word >> 11) & 31,
-                     word & 31, (word >> 5) & 63);
-            return true;
-        }
+        bool formatDate(char (&date)[17]) const { return HcpCalendar::format(packed, date); }
 
         // Minute bits precede hours on the wire. Compare calendar minutes,
         // keeping invalid dates behind every valid date as in the WebUI.
@@ -29,14 +22,7 @@ struct HcpFaults {
             return (packed >> 11) * 1440u + (packed & 31) * 60u + ((packed >> 5) & 63);
         }
 
-        bool validDate() const {
-            const unsigned year = 2000 + (packed >> 20);
-            const unsigned month = (packed >> 16) & 15, day = (packed >> 11) & 31;
-            if (year > 2099 || !month || month > 12 || !day ||
-                (packed & 31) > 23 || ((packed >> 5) & 63) > 59) return false;
-            constexpr uint8_t days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-            return day <= unsigned(days[month - 1]) + (month == 2 && year % 4 == 0);
-        }
+        bool validDate() const { return HcpCalendar::valid(packed); }
     };
     struct Snapshot {
         Entry rows[SLOTS] = {};
@@ -60,6 +46,7 @@ struct HcpFaults {
     enum class Phase : uint8_t { Idle, Reading, Done, Failed };
     Phase phase = Phase::Idle;
     uint8_t received = 0;
+    uint64_t lastRefresh = 0; // Start of a board read or completion of a passive list.
 
     bool reading() const { return phase == Phase::Reading; }
     const char *state() const {
@@ -80,7 +67,7 @@ struct HcpFaults {
         received = 0;
         waiting = false;
         phase = Phase::Reading;
-        stepAt = now;
+        lastRefresh = stepAt = now;
     }
 
     void interrupt() {
@@ -132,12 +119,12 @@ struct HcpFaults {
 
   private:
     void store(const uint8_t *p) {
-        const uint32_t packed = p[23] | (uint32_t(p[24]) << 8) |
-                                (uint32_t(p[25]) << 16) | (uint32_t(p[26]) << 24);
+        const uint32_t packed = HcpCalendar::decode(p + 23);
         incoming.rows[p[14]] = {packed, p[15], p[16]};
     }
 
     void publish(uint64_t now) {
+        if (!reading()) lastRefresh = now;
         incoming.receivedAt = now;
         complete = incoming;
         expected = SLOTS;

@@ -229,6 +229,371 @@ static void testIdentity() {
     assert(single.events[21 % HcpIdentity::HISTORY].ms == 24);
 }
 
+static void testPeriodicDiagnostics() {
+    struct Command {
+        uint16_t commandRegPlus2Value, commandEndPlus2Value, commandRegPlus3Value, commandEndPlus3Value;
+    };
+    using Session = HcpSession<Command>;
+    Session s;
+    static_assert(Session::STATISTICS_INTERVAL_MS == 300000, "counters every 5 minutes");
+    static_assert(Session::CLOCK_INTERVAL_MS == 1800000, "clock every 30 minutes");
+    static_assert(Session::FAULTS_INTERVAL_MS == 3600000, "history every 60 minutes");
+    const uint64_t start = uint64_t(UINT32_MAX) - 60000;
+    uint8_t status[27] = {};
+    status[11] = 0x40;
+    s.readySince = start - 3000;
+    s.onStatus(status, start - 3000);
+    s.identity.wanted = 0;
+    strcpy(s.identity.serial, "TEST4510307B6");
+    strcpy(s.identity.version, "002535-00.ab");
+    auto schedule = [&](uint64_t now) {
+        s.link.lastPoll = now - 60;
+        s.onStatus(status, now);
+        s.tick(now);
+        s.scheduleDiagnostics(now);
+    };
+    schedule(start);
+    assert(!s.readingDiagnostics()); // cached serial
+    s.identity.live = true;
+    s.gateway = true;
+    schedule(start);
+    assert(!s.readingDiagnostics());
+    s.gateway = false;
+    strcpy(s.identity.serial, "TEST4510320B6");
+    schedule(start);
+    assert(!s.readingDiagnostics() && s.canReadDiagnostics(start));
+    strcpy(s.identity.serial, "TEST4510307B6");
+    const auto ready = s;
+
+    uint8_t poll[17] = {2,0x17,0x9c,0xb9,0,8,0x9c,0x41,0,2,4,0,3};
+    uint8_t data[29] = {2,0x17,0x9c,0xb9,0,2,0x9c,0x41,0,4,8,0,4};
+    auto exchange = [&](uint64_t now, unsigned selector, uint8_t sub, uint8_t index) {
+        s.onStatus(status, now);
+        s.tick(now);
+        HcpReply request, reply;
+        s.reply(poll, now, request);
+        assert(request.bytes[6] == 0x22);
+        assert((request.bytes[7] * 256u + request.bytes[8]) == selector);
+        data[9] = sub == 3 ? 8 : 4;
+        data[10] = 2 * data[9];
+        data[11] = ++poll[11];
+        data[13] = sub;
+        data[14] = index;
+        data[15] = sub == 3 ? 7 : 0x80;
+        data[16] = 0x80;
+        data[17] = 0xac;
+        data[18] = 1;
+        s.tick(now + 62);
+        s.reply(data, now + 62, reply);
+        ++poll[11];
+    };
+    // Two hours including simultaneous deadlines and a 32-bit uptime rollover.
+    for (unsigned round = 0; round <= 24; ++round) {
+        const uint64_t now = start + round * Session::STATISTICS_INTERVAL_MS;
+        schedule(now);
+        assert(s.statistics.reading() && !s.driveClock.reading() && !s.faults.reading());
+        exchange(now, 0x1103, 9, 3);
+        exchange(now + 130, 0x1109, 9, 9);
+        schedule(now + 4999);
+        assert(!s.readingDiagnostics());
+        schedule(now + 5000);
+        if (round % 6 == 0) {
+            assert(s.driveClock.reading());
+            exchange(now + 5000, 0x0800, 0x0b, 8);
+            assert(s.driveClock.receivedAt == now + 5062);
+        } else assert(!s.readingDiagnostics());
+        schedule(now + 9999);
+        assert(!s.readingDiagnostics());
+        schedule(now + 10000);
+        if (round % 12 == 0) {
+            assert(s.faults.reading());
+            for (unsigned i = 0; i < 10; ++i)
+                exchange(now + 10000 + 130 * i, 0x0100 + i, 3, i);
+            assert(s.faults.complete.receivedAt == now + 11232);
+        } else assert(!s.readingDiagnostics());
+        if (round < 24) {
+            schedule(now + Session::STATISTICS_INTERVAL_MS - 1);
+            assert(!s.readingDiagnostics());
+        }
+    }
+
+    // All three manual controls work immediately after a complete automatic
+    // round, even within the five-second stagger. They remain mutually exclusive.
+    const uint64_t manual = start + 2 * Session::FAULTS_INTERVAL_MS + 12000;
+    schedule(manual);
+    assert(s.refreshFaults(manual));
+    assert(!s.refreshStatistics(manual) && !s.refreshClock(manual));
+    for (unsigned i = 0; i < 10; ++i)
+        exchange(manual + 130 * i, 0x0100 + i, 3, i);
+    assert(s.refreshClock(manual + 1300));
+    exchange(manual + 1300, 0x0800, 0x0b, 8);
+    assert(s.refreshStatistics(manual + 1430));
+    exchange(manual + 1430, 0x1103, 9, 3);
+    exchange(manual + 1560, 0x1109, 9, 9);
+    schedule(manual + 1430 + Session::STATISTICS_INTERVAL_MS - 1);
+    assert(!s.readingDiagnostics());
+    schedule(manual + 1430 + Session::STATISTICS_INTERVAL_MS);
+    assert(s.statistics.reading());
+
+    // Neither failed reads nor a complete list from the app trigger retries.
+    s = ready;
+    schedule(start);
+    s.tick(start + 400);
+    schedule(start + 5000);
+    assert(s.driveClock.reading());
+    s.tick(start + 5400);
+    schedule(start + 10000);
+    assert(s.faults.reading());
+    s.tick(start + 10400);
+    schedule(start + 20000);
+    assert(!s.readingDiagnostics());
+    assert(s.refreshClock(start + 20000)); // manual refresh is still available
+    exchange(start + 20000, 0x0800, 0x0b, 8);
+    data[9] = 8;
+    data[10] = 16;
+    data[13] = 3;
+    for (int i = 9; i >= 0; --i) {
+        data[14] = i;
+        s.faults.observe(data, start + 30000 + (9 - i) * 130);
+    }
+    assert(s.faults.lastRefresh == start + 31170);
+    for (unsigned halfHour = 1; halfHour <= 2; ++halfHour) {
+        const uint64_t next = start + halfHour * Session::CLOCK_INTERVAL_MS;
+        schedule(next);
+        assert(s.statistics.reading());
+        s.interruptDiagnostics();
+        schedule(next + 19999);
+        assert(!s.readingDiagnostics());
+        schedule(next + 20000);
+        assert(s.driveClock.reading());
+        s.interruptDiagnostics();
+    }
+    schedule(start + Session::FAULTS_INTERVAL_MS + 31169);
+    assert(!s.readingDiagnostics());
+    schedule(start + Session::FAULTS_INTERVAL_MS + 31170);
+    assert(s.faults.reading());
+
+    s = ready;
+    s.prepare(start, true);
+    schedule(start + 5000);
+    assert(!s.readingDiagnostics());
+    s = ready;
+    Command cmd = {};
+    assert(s.enqueue(start, &cmd, 0, true));
+    schedule(start + 10);
+    assert(!s.readingDiagnostics());
+    s = ready;
+    status[11] = 0x20;
+    schedule(start);
+    assert(!s.readingDiagnostics());
+    status[11] = 0x40;
+    schedule(start + 10000);
+    schedule(start + 12999);
+    assert(!s.readingDiagnostics());
+    schedule(start + 13000);
+    assert(s.statistics.reading());
+}
+
+static void testDriveStatistics() {
+    struct Command {
+        uint16_t commandRegPlus2Value, commandEndPlus2Value, commandRegPlus3Value, commandEndPlus3Value;
+    };
+    HcpSession<Command> s;
+    uint8_t status[27] = {};
+    status[11] = 0x40;
+    s.readySince = 1;
+    s.onStatus(status, 1);
+    s.onStatus(status, 3990);
+    s.link.lastPoll = 3900;
+    s.identity.wanted = 0;
+    strcpy(s.identity.serial, "TEST4510307B6");
+    strcpy(s.identity.version, "002535-00.ab");
+    assert(!s.refreshStatistics(4000));
+    s.identity.live = true;
+    s.gateway = true;
+    assert(!s.refreshStatistics(4000));
+    s.gateway = false;
+    s.address = 3;
+    assert(!s.refreshStatistics(4000));
+    s.address = 2;
+    strcpy(s.identity.serial, "TEST4510320B6");
+    assert(!s.refreshStatistics(4000));
+    strcpy(s.identity.serial, "TEST4510307B6");
+    assert(!s.refreshStatistics(4189)); // stale poll
+
+    uint8_t poll[17] = {2,0x17,0x9c,0xb9,0,8,0x9c,0x41,0,2,4,0x7b,3};
+    // Recorded 1103 and 1109 transfers, with their original poll counters and CRCs.
+    uint8_t cycles[] = {2,0x17,0x9c,0xb9,0,2,0x9c,0x41,0,4,8,0x7c,
+                        4,9,3,0x52,0x1e,0,0,0x8d,0xc0};
+    uint8_t hours[] = {2,0x17,0x9c,0xb9,0,2,0x9c,0x41,0,4,8,0x74,
+                       4,9,9,0x47,0x35,0,0,0x60,0x63};
+    assert(HcpFrame::classify(cycles, sizeof(cycles), 2) == HcpFrame::Result::Request);
+    assert(HcpFrame::classify(hours, sizeof(hours), 2) == HcpFrame::Result::Request);
+    auto exchange = [&](uint8_t *p, unsigned now) {
+        HcpReply out;
+        s.onStatus(status, now - 1);
+        s.tick(now);
+        s.reply(p, now, out);
+        assert(!HcpFrame::checksum(out.bytes, out.size));
+        return out;
+    };
+    auto request = [&](unsigned now, uint8_t counter, uint8_t index) {
+        poll[11] = counter;
+        const auto out = exchange(poll, now);
+        assert(out.bytes[6] == 0x22 && out.bytes[7] == 0x11 && out.bytes[8] == index);
+        for (int i = 9; i < 19; ++i) assert(!out.bytes[i]);
+    };
+    auto &stats = s.statistics;
+    assert(s.refreshStatistics(4000));
+    assert(!s.refreshStatistics(4000) && !s.refreshClock(4000) &&
+           !s.refreshFaults(4000) && !s.refreshIdentity(4000));
+    request(4010, 0x7b, 3);
+    exchange(cycles, 4071);
+    assert(!stats.complete.receivedAt && stats.reading());
+    request(4140, 0x73, 9);
+    exchange(hours, 4202);
+    assert(stats.complete.doorCycles == 7762 && stats.complete.operatingHours == 13639);
+    assert(!strcmp(stats.state(), "done") && stats.complete.receivedAt == 4202);
+
+    const auto good = s;
+    for (int i = 0; i < 11; ++i) {
+        s = good;
+        assert(s.refreshStatistics(4210));
+        request(4220, 0x7b, 3);
+        cycles[15] = 0x53;
+        exchange(cycles, 4281);
+        assert(stats.complete.doorCycles == 7762);
+        request(4350, 0x73, 9);
+        uint8_t bad[sizeof(hours)];
+        memcpy(bad, hours, sizeof(hours));
+        Command cmd = {};
+        switch (i) {
+            case 0: ++bad[11]; break;
+            case 1: bad[14] = 5; break;
+            case 2: bad[13] = 0x0b; break;
+            case 3: bad[9] = 3; break;
+            case 4: memset(bad + 15, 0xff, 4); break;
+            case 5: s.tick(4750); break;
+            case 6: s.prepare(4360, true); break;
+            case 7: assert(s.enqueue(4360, &cmd, 0, true)); break;
+            case 8: status[11] = 1; s.onStatus(status, 4360); status[11] = 0x40; break;
+            case 9: assert(exchange(poll, 4415).bytes[6] == 1); break;
+            case 10: s.interruptDiagnostics(); break;
+        }
+        if (i < 5) exchange(bad, 4412);
+        assert(!strcmp(stats.state(), "failed"));
+        assert(stats.complete.receivedAt == 4202 && stats.complete.doorCycles == 7762 &&
+               stats.complete.operatingHours == 13639);
+    }
+    s = good;
+    status[11] = 1;
+    s.onStatus(status, 4250);
+    assert(!s.refreshStatistics(4251));
+    status[11] = 0x40;
+    s.onStatus(status, 6000);
+    s.onStatus(status, 8990);
+    s.link.lastPoll = 8950;
+    s.scheduleDiagnostics(8999);
+    assert(!s.readingDiagnostics());
+    s.scheduleDiagnostics(9000);
+    assert(stats.reading());
+    request(9010, 127, 3);
+    cycles[11] = 0;
+    memset(cycles + 15, 0, 4);
+    exchange(cycles, 9071);
+    request(9140, 0x73, 9);
+    hours[17] = 1;
+    exchange(hours, 9202);
+    assert(stats.complete.doorCycles == 0 && stats.complete.operatingHours == 79175);
+    assert(s.refreshIdentity(9210) && !stats.complete.receivedAt);
+}
+
+static void testDriveClock() {
+    struct Command {
+        uint16_t commandRegPlus2Value, commandEndPlus2Value, commandRegPlus3Value, commandEndPlus3Value;
+    };
+    HcpSession<Command> s;
+    uint8_t status[27] = {};
+    status[11] = 0x40;
+    s.readySince = 1;
+    s.onStatus(status, 1);
+    s.onStatus(status, 3990);
+    s.link.lastPoll = 3900;
+    s.identity.wanted = 0;
+    strcpy(s.identity.serial, "TESTB6");
+    strcpy(s.identity.version, "002535-00.ab");
+    assert(!s.refreshClock(4000)); // cached
+    s.identity.live = true;
+    s.gateway = true;
+    assert(!s.refreshClock(4000));
+    s.gateway = false;
+    uint8_t poll[17] = {2,0x17,0x9c,0xb9,0,8,0x9c,0x41,0,2,4,0x0f,3};
+    // Recorded on 2026-12-16. The drive reported 00:04 in its own time.
+    uint8_t stamp[] = {2,0x17,0x9c,0xb9,0,2,0x9c,0x41,0,4,8,0x10,
+                       4,0x0b,8,0x80,0x80,0xac,1,0xcb,0xc8};
+    assert(HcpFrame::classify(stamp, sizeof(stamp), 2) == HcpFrame::Result::Request);
+    auto exchange = [&](uint8_t *p, unsigned now) {
+        HcpReply out;
+        s.tick(now);
+        s.reply(p, now, out);
+        assert(!HcpFrame::checksum(out.bytes, out.size));
+        return out;
+    };
+    assert(exchange(poll, 4000).bytes[6] == 1); // no automatic request
+    exchange(stamp, 4010);
+    assert(!s.driveClock.receivedAt && !strcmp(s.driveClock.state(), "idle"));
+    assert(s.refreshClock(4020));
+    assert(!s.refreshIdentity(4020) && !s.refreshClock(4020) && !s.refreshFaults(4020));
+    auto out = exchange(poll, 4030);
+    assert(out.bytes[6] == 0x22 && out.bytes[7] == 8 && !out.bytes[8]);
+    exchange(stamp, 4092);
+    char text[17];
+    assert(s.driveClock.receivedAt == 4092 && !strcmp(s.driveClock.state(), "done"));
+    assert(HcpCalendar::format(s.driveClock.packed, text));
+    assert(!strcmp(text, "2026-12-16T00:04"));
+    const auto good = s;
+    for (int test = 0; test < 11; ++test) {
+        s = good;
+        s.onStatus(status, 4100);
+        assert(s.refreshClock(4100));
+        uint8_t bad[sizeof(stamp)];
+        memcpy(bad, stamp, sizeof(stamp));
+        Command cmd = {};
+        if (test == 0) {
+            poll[13] = 1;
+            assert(exchange(poll, 4110).bytes[6] == 1);
+            poll[13] = 0;
+        } else {
+            assert(exchange(poll, 4110).bytes[6] == 0x22);
+            switch (test) {
+                case 1: ++bad[11]; break;
+                case 2: ++bad[14]; break;
+                case 3: bad[9] = 3; break;
+                case 4: bad[15] = 0xff; break;
+                case 5: s.tick(4500); break;
+                case 6: s.prepare(4120, true); break;
+                case 7: assert(s.enqueue(4120, &cmd, 0, true)); break;
+                case 8: status[11] = 1; s.onStatus(status, 4120); status[11] = 0x40; break;
+                case 9: assert(exchange(poll, 4120).bytes[6] == 1); break;
+                case 10: s.interruptDiagnostics(); break;
+            }
+            if (test < 5) exchange(bad, 4172);
+        }
+        assert(!strcmp(s.driveClock.state(), "failed"));
+        assert(s.driveClock.receivedAt == good.driveClock.receivedAt &&
+               s.driveClock.packed == good.driveClock.packed);
+    }
+    s = good;
+    assert(s.refreshFaults(4100) && !s.refreshClock(4100));
+    s = good;
+    assert(s.refreshClock(4100));
+    poll[11] = 0x7f;
+    stamp[11] = 0;
+    exchange(poll, 4110);
+    exchange(stamp, 4172);
+    assert(s.driveClock.receivedAt == 4172);
+}
+
 static void testManualFaultRead() {
     struct Command {
         uint16_t commandRegPlus2Value, commandEndPlus2Value, commandRegPlus3Value, commandEndPlus3Value;
@@ -410,6 +775,9 @@ static void testDriveFaults() {
 }
 
 int main(int argc, char **argv) {
+    testPeriodicDiagnostics();
+    testDriveStatistics();
+    testDriveClock();
     testDriveFaults();
     testLatestStoredFault();
     testManualFaultRead();

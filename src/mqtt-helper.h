@@ -637,7 +637,8 @@ bool mqttHaSetup() {
 }
 
 // These diagnostic entities share the controller's existing device ID.
-bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bool jsonState) {
+bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bool jsonState,
+                          const char *unit = nullptr, const char *deviceClass = nullptr) {
     const String base = String("pandagarage/") + appConfig.name;
     const String stateTopic = base + "/" + id + "/state";
     JsonDocument sensor;
@@ -648,6 +649,11 @@ bool mqttHaDriveDiscovery(const char *id, const char *name, const char *icon, bo
     sensor["ent_cat"] = "diagnostic";
     sensor["icon"] = icon;
     sensor["dev"]["ids"][0] = appConfig.name;
+    if (unit) {
+        sensor["unit_of_meas"] = unit;
+        sensor["state_class"] = "total_increasing";
+    }
+    if (deviceClass) sensor["dev_cla"] = deviceClass;
     if (jsonState) {
         sensor["val_tpl"] = "{{ value_json.state }}";
         sensor["json_attr_t"] = stateTopic;
@@ -731,6 +737,41 @@ void mqttHaSyncLastFault(bool firstConnectionTick) {
     sentAt = history.receivedAt;
 }
 
+// Independent publication state permits retrying a failed MQTT publish without
+// repeating either HCP request. No discovery for an unverified drive.
+struct MqttDriveCounter {
+    bool discovered = false, published = false, valid = false;
+    uint32_t previous = 0;
+
+    void sync(const char *id, const char *name, const char *icon, const char *unit,
+              const char *deviceClass, bool available, uint32_t value) {
+        if (available && !discovered)
+            discovered = mqttHaDriveDiscovery(id, name, icon, false, unit, deviceClass);
+        if (published && valid == available && (!available || value == previous)) return;
+        const String topic = String("pandagarage/") + appConfig.name + "/" + id + "/state";
+        // Clear any retained value from a previous boot without inventing a zero.
+        const String payload = available ? String(value) : String("None");
+        if (mqttClientHa.publish(topic.c_str(), 0, true, payload.c_str())) {
+            published = true;
+            valid = available;
+            previous = value;
+        }
+    }
+};
+
+void mqttHaSyncStatistics(bool firstConnectionTick) {
+    static MqttDriveCounter cycles, hours;
+    if (firstConnectionTick) {
+        cycles = MqttDriveCounter();
+        hours = MqttDriveCounter();
+    }
+    const auto stats = hoermannEngine->driveStatistics();
+    cycles.sync("door_cycles", "Door Cycles", "mdi:counter", "cycles", nullptr,
+                stats.receivedAt != 0, stats.doorCycles);
+    hours.sync("operating_hours", "Operating Hours", "mdi:timer-outline", "h", "duration",
+               stats.receivedAt != 0, stats.operatingHours);
+}
+
 void mqttHaLoop() {
 
     if (!mqttClientHa.connected()) {
@@ -742,6 +783,7 @@ void mqttHaLoop() {
     mqttInitState = true;
     mqttHaSyncDriveModel(firstConnectionTick);
     mqttHaSyncLastFault(firstConnectionTick);
+    mqttHaSyncStatistics(firstConnectionTick);
 
     // send init mqtt state
     if (firstConnectionTick) {

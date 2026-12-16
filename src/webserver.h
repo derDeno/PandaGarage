@@ -607,6 +607,24 @@ void setupApiRoutes(AsyncWebServer &server) {
         request->send(response);
     });
 
+    server.on("/api/hcp/statistics", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!isAuthorized(request)) return;
+        if (!hoermannEngine->requestStatistics()) {
+            request->send(409, "application/json", "{\"error\":\"hcp_busy_or_unavailable\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"status\":\"queued\"}");
+    });
+
+    server.on("/api/hcp/clock", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!isAuthorized(request)) return;
+        if (!hoermannEngine->requestClock()) {
+            request->send(409, "application/json", "{\"error\":\"hcp_busy_or_unavailable\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"status\":\"queued\"}");
+    });
+
     server.on("/api/hcp/faults", HTTP_POST, [](AsyncWebServerRequest *request) {
         if (!isAuthorized(request)) return;
         if (!hoermannEngine->requestFaults()) {

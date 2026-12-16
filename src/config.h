@@ -11,7 +11,7 @@
 #include <freertos/semphr.h>
 
 // System values
-#define VERSION "0.3.9"
+#define VERSION "0.3.10"
 #define RS_TXD 17
 #define RS_RXD 18
 #define RS_EN 16

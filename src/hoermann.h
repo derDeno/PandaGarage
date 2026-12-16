@@ -250,7 +250,7 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         else if (result == Result::Malformed) { ++link.malformed; ++sample.invalid; }
         if (request || result == Result::Other) link.lastFrame = now;
         if (updateInProgress || port.error || result == Result::CrcError ||
-            result == Result::Malformed || (unicast && !timely)) faults.interrupt();
+            result == Result::Malformed || (unicast && !timely)) interruptDiagnostics();
         if (request && !unicast) {
             onStatus(p, now);
             ++sample.status;
@@ -270,7 +270,7 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
             portENTER_CRITICAL(&mux);
             timing.record(us, sample);
             if (!sent) {
-                faults.interrupt();
+                interruptDiagnostics();
                 ++timing.dropped;
                 ++sample.dropped;
                 if (send) { ++timing.uartErrors; ++sample.uart; }
@@ -289,6 +289,27 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
             if (state->lightOn != light) state->setLigthOn(light);
         }
         if (recover) startPort();
+    }
+
+    bool requestStatistics() {
+        portENTER_CRITICAL(&mux);
+        const bool accepted = !updateInProgress && refreshStatistics(nowMs());
+        portEXIT_CRITICAL(&mux);
+        return accepted;
+    }
+
+    HcpStatistics::Snapshot driveStatistics() {
+        portENTER_CRITICAL(&mux);
+        const auto snapshot = statistics.complete;
+        portEXIT_CRITICAL(&mux);
+        return snapshot;
+    }
+
+    bool requestClock() {
+        portENTER_CRITICAL(&mux);
+        const bool accepted = !updateInProgress && refreshClock(nowMs());
+        portEXIT_CRITICAL(&mux);
+        return accepted;
     }
 
     bool requestFaults() {
@@ -313,6 +334,7 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         portENTER_CRITICAL(&mux);
         const auto snapshot = link;
         const uint64_t now = nowMs();
+        if (!updateInProgress) scheduleDiagnostics(now);
         const bool nextEvent = reportedEvents != identity.eventCount;
         HcpIdentity::Event event = {};
         if (nextEvent) {
@@ -393,10 +415,14 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         const auto faultCopy = faults.complete;
         const auto faultState = faults.state();
         const auto faultCount = faults.received;
-        const bool supported = supportsFaultRead();
-        const bool canRead = !updateInProgress && canReadFaults(now);
+        const auto clockCopy = driveClock;
+        const auto totals = statistics.complete;
+        const auto totalsState = statistics.state();
+        const bool totalsSupported = supportsStatistics();
+        const bool supported = supportsDiagnostics();
+        const bool canRead = !updateInProgress && canReadDiagnostics(now);
         const bool persisted = identity.serial[0] && strcmp(identity.serial, savedSerial) == 0;
-        const bool manual = !faults.reading() && !identity.wanted && !updateInProgress && canReadIdentity(now);
+        const bool manual = !readingDiagnostics() && !identity.wanted && !updateInProgress && canReadIdentity(now);
         const auto bits = flags;
         const auto last = lastPause;
         const auto phase = pause;
@@ -448,7 +474,35 @@ class HoermannGarageEngine : private HcpSession<HoermannCommand> {
         // from the newest historical record, even on a fresh connection.
         out["activeFaultCode"] = nullptr;
         if (includeSerial) {
+            JsonObject stats = out["driveStatistics"].to<JsonObject>();
+            if (totalsSupported) stats["autoRefreshMinutes"] = STATISTICS_INTERVAL_MS / 60000;
+            stats["supported"] = totalsSupported;
+            stats["canRead"] = totalsSupported && canRead;
+            stats["phase"] = totalsState;
+            if (totals.receivedAt) {
+                stats["doorCycles"] = totals.doorCycles;
+                stats["operatingHours"] = totals.operatingHours;
+                stats["ageMs"] = now - totals.receivedAt;
+            } else {
+                stats["doorCycles"] = nullptr;
+                stats["operatingHours"] = nullptr;
+                stats["ageMs"] = nullptr;
+            }
+            JsonObject clockOut = out["driveClock"].to<JsonObject>();
+            if (totalsSupported) clockOut["autoRefreshMinutes"] = CLOCK_INTERVAL_MS / 60000;
+            clockOut["supported"] = supported;
+            clockOut["canRead"] = canRead;
+            clockOut["phase"] = clockCopy.state();
+            char date[17];
+            if (clockCopy.receivedAt && HcpCalendar::format(clockCopy.packed, date)) {
+                clockOut["driveTime"] = String(date);
+                clockOut["ageMs"] = now - clockCopy.receivedAt;
+            } else {
+                clockOut["driveTime"] = nullptr;
+                clockOut["ageMs"] = nullptr;
+            }
             JsonObject historyOut = out["faultHistory"].to<JsonObject>();
+            if (totalsSupported) historyOut["autoRefreshMinutes"] = FAULTS_INTERVAL_MS / 60000;
             historyOut["supported"] = supported;
             historyOut["canRead"] = canRead;
             historyOut["phase"] = faultState;

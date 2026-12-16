@@ -15,6 +15,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     add(header, "h4", "card-title mb-0", t("title"));
     const badge = add(header, "span", "badge text-bg-secondary text-wrap", "…");
     badge.setAttribute("role", "status");
+    const autoRefresh = add(root, "p", "small text-body-secondary mb-3");
+    autoRefresh.id = "hcp-auto-refresh";
+    autoRefresh.hidden = true;
     const grid = add(root, "div", "row gx-0 gy-3");
     const ages = ["lastByteMs", "lastFrameMs", "lastStatusMs", "lastPollMs", "lastScanMs", "lastRecoveryMs"];
     const counters = ["crcErrors", "uartErrors", "malformedFrames", "recoveries", "expiredCommands", "rejectedCommands"];
@@ -43,6 +46,89 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (field === "driveModel") value.className = "text-break mb-0 text-sm-end fw-semibold";
             values[field] = value;
         }
+    }
+    const statistics = add(extended[0], "div", "py-2 border-bottom");
+    statistics.id = "hcp-statistics";
+    statistics.hidden = true;
+    function statisticRow(label) {
+        const row = add(statistics, "div", "d-flex flex-wrap justify-content-between gap-2 mb-1");
+        add(row, "span", "", t(label));
+        const value = add(row, "span", "fw-semibold", "—");
+        value.style.fontVariantNumeric = "tabular-nums";
+        return value;
+    }
+    const cycles = statisticRow("doorCycles");
+    const hours = statisticRow("operatingHours");
+    const statsControls = add(statistics, "div", "d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2");
+    const readStats = add(statsControls, "button", "btn btn-sm btn-outline-primary", t("statsRead"));
+    readStats.id = "hcp-read-statistics";
+    readStats.type = "button";
+    readStats.disabled = true;
+    const statsAge = add(statsControls, "small", "text-body-secondary");
+    const statsState = add(statistics, "div", "small text-body-secondary mt-1");
+    statsState.setAttribute("role", "status");
+    const statsError = add(statistics, "div", "small text-danger");
+    statsError.setAttribute("role", "alert");
+    const number = new Intl.NumberFormat(localStorage.getItem("lang") || "en");
+    let readingStats = false;
+    function showStatistics(data) {
+        const sample = data.driveStatistics;
+        readingStats = sample?.phase === "reading";
+        statistics.hidden = !sample?.supported;
+        if (statistics.hidden) return;
+        const valid = Number.isInteger(sample.doorCycles) && Number.isInteger(sample.operatingHours);
+        cycles.textContent = valid ? number.format(sample.doorCycles) : "—";
+        hours.textContent = valid ? number.format(sample.operatingHours) + " h" : "—";
+        readStats.disabled = posting || readingStats || !data.ready || !data.statusFresh || !sample.canRead;
+        statsAge.textContent = sample.ageMs == null ? "" : t("faultAge").replace("{age}", age(sample.ageMs));
+        statsState.textContent = readingStats ? t("statsReading") :
+            !posting && readStats.disabled ? t("faultBusy") : "";
+        statsState.hidden = !statsState.textContent;
+        if (!posting && sample.phase === "failed") statsError.textContent = t("statsFailed");
+        else if (statsError.textContent === t("statsFailed")) statsError.textContent = "";
+    }
+    const clock = add(extended[0], "div", "py-2 border-bottom");
+    clock.hidden = true;
+    const clockRow = add(clock, "div", "d-flex flex-wrap justify-content-between gap-2");
+    add(clockRow, "span", "", t("driveClock"));
+    const clockValue = add(clockRow, "time", "fw-semibold", "—");
+    clockValue.style.fontVariantNumeric = "tabular-nums";
+    const clockControls = add(clock, "div", "d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2");
+    const readClock = add(clockControls, "button", "btn btn-sm btn-outline-primary", t("clockRead"));
+    readClock.id = "hcp-read-clock";
+    readClock.type = "button";
+    readClock.disabled = true;
+    const clockAge = add(clockControls, "small", "text-body-secondary");
+    const clockState = add(clock, "div", "small text-body-secondary mt-1");
+    clockState.setAttribute("role", "status");
+    const clockError = add(clock, "div", "small text-danger");
+    clockError.setAttribute("role", "alert");
+    let readingClock = false;
+    function showClock(data) {
+        const sample = data.driveClock;
+        readingClock = sample?.phase === "reading";
+        clock.hidden = !sample?.supported;
+        if (clock.hidden) return;
+        readClock.disabled = posting || readingClock || !data.ready || !data.statusFresh || !sample.canRead;
+        // The drive supplies local calendar fields without a time zone. Never adjust them to browser time.
+        if (sample.driveTime) {
+            const [day, time] = sample.driveTime.split("T");
+            const date = new Date(day + "T00:00:00Z");
+            const locale = localStorage.getItem("lang") || "en";
+            clockValue.dateTime = sample.driveTime;
+            clockValue.textContent = date.toLocaleDateString(locale, {
+                day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"
+            }) + " · " + time;
+        } else {
+            clockValue.removeAttribute("datetime");
+            clockValue.textContent = "—";
+        }
+        clockAge.textContent = sample.ageMs == null ? "" : t("faultAge").replace("{age}", age(sample.ageMs));
+        clockState.textContent = readingClock ? t("clockReading") :
+            !posting && readClock.disabled ? t("faultBusy") : "";
+        clockState.hidden = !clockState.textContent;
+        if (!posting && sample.phase === "failed") clockError.textContent = t("clockFailed");
+        else if (clockError.textContent === t("clockFailed")) clockError.textContent = "";
     }
     const hint = add(extended[0], "p", "small text-body-secondary mt-2 mb-0", t("hint"));
     const faults = add(root, "details", "mt-3");
@@ -161,7 +247,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     async function startRead(button, path, message, status, pendingText) {
         if (posting || button.disabled) return;
-        posting = reread.disabled = readFaults.disabled = true;
+        posting = reread.disabled = readFaults.disabled = readClock.disabled = readStats.disabled = true;
         message.textContent = "";
         const token = localStorage.getItem("token");
         const abort = new AbortController();
@@ -183,6 +269,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     reread.addEventListener("click", () =>
         startRead(reread, "identity", error, note, t("readingSN")));
+    readStats.addEventListener("click", () =>
+        startRead(readStats, "statistics", statsError, statsState, t("statsReading")));
+    readClock.addEventListener("click", () =>
+        startRead(readClock, "clock", clockError, clockState, t("clockReading")));
     readFaults.addEventListener("click", () =>
         startRead(readFaults, "faults", faultError, faultState, t("faultReading").replace("{n}", 0)));
     const history = add(root, "details", "mt-3");
@@ -194,6 +284,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         add(head, "th", "", label);
     const body = add(table, "tbody", "");
     function showDiagnostics(data) {
+        const stats = data.driveStatistics?.autoRefreshMinutes;
+        const clock = data.driveClock?.autoRefreshMinutes;
+        const faults = data.faultHistory?.autoRefreshMinutes;
+        const validInterval = n => Number.isInteger(n) && n > 0;
+        if ([stats, clock, faults].every(validInterval)) {
+            autoRefresh.textContent = t("refreshSchedule").replace("{stats}", stats)
+                .replace("{clock}", clock).replace("{faults}", faults);
+            autoRefresh.hidden = false;
+        } else {
+            // Earlier builds reported one shared interval.
+            autoRefresh.hidden = !validInterval(data.autoRefreshMinutes);
+            if (!autoRefresh.hidden) autoRefresh.textContent = t("autoRefresh").replace("{n}", data.autoRefreshMinutes);
+        }
+        showStatistics(data);
+        showClock(data);
         showFaults(data);
         for (const col of extended) col.hidden = !data.profile;
         history.hidden = !data.beforeLoss?.length;
@@ -268,16 +373,17 @@ document.addEventListener("DOMContentLoaded", async () => {
             queue.textContent = t(data.pending ? "pending" : "empty");
             update.textContent = t("updated") + " " + new Date().toLocaleTimeString();
         } catch {
-            readingFaults = false;
+            readingStats = readingClock = readingFaults = false;
             badge.className = "badge text-bg-danger text-wrap";
             badge.textContent = t("unavailable");
             for (const node of Object.values(values)) node.textContent = "—";
-            hint.hidden = faults.hidden = history.hidden = readout.hidden = trace.hidden = true;
+            autoRefresh.hidden = true;
+            statistics.hidden = clock.hidden = hint.hidden = faults.hidden = history.hidden = readout.hidden = trace.hidden = true;
             queue.textContent = "";
         } finally {
             clearTimeout(timeout);
             loading = false;
-            if (!document.hidden) timer = setTimeout(refresh, readingFaults ? 400 : 2000);
+            if (!document.hidden) timer = setTimeout(refresh, readingStats || readingClock || readingFaults ? 400 : 2000);
         }
     }
     document.addEventListener("visibilitychange", refresh);
