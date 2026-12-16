@@ -58,7 +58,7 @@ ready.then(ok => {
                 const card = document.createElement("div");
                 card.className = "panel metric";
                 const label = document.createElement("div");
-                label.append(icon(paths[field] ? field : "device"), (model ? model + " · " : "") + t(metrics[field][0]));
+                label.append(icon(paths[field] ? field : "device"), (model ? model + " " : "") + t(metrics[field][0]));
                 const value = document.createElement("strong");
                 value.id = (model ? "ext-" : "dash-") + field;
                 card.append(label, value, document.createElement("small"));

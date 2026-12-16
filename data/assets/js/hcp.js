@@ -233,7 +233,7 @@ ready.then(ok => {
             requestAnimationFrame(() => faults.scrollIntoView());
         }
         faultNote.textContent = history.ageMs == null ? t("faultWait") :
-            !rows.length ? t("faultEmpty") + " · " + t("faultAge").replace("{age}", age(history.ageMs)) :
+            !rows.length ? t("faultEmpty") + " " + t("faultAge").replace("{age}", age(history.ageMs)) :
             t("faultSource").replace("{age}", age(history.ageMs));
         const stamp = JSON.stringify(rows);
         if (stamp === lastList) return;
@@ -288,7 +288,7 @@ ready.then(ok => {
             data.driveSerialSource !== "live" ? "missingSN" :
             !data.driveSerialStored ? "notStored" : "readOK";
         note.textContent = t(state);
-        title.textContent = t("identity") + " · " + t("drop") + " " + q.rejected;
+        title.textContent = t("identity") + " (" + t("drop") + " " + q.rejected + ")";
         traceInfo.replaceChildren();
         add(traceInfo, "span", "", t("requests") + " " + q.serialRequests + " / " + q.firmwareRequests);
         add(traceInfo, "span", "", t("received") + " " + q.serialFrames + " / " + q.firmwareFrames);

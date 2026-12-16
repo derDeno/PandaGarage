@@ -29,7 +29,7 @@ function renderLog(target, type, text) {
 
 ready.then(async ok => {
     if (!ok) return;
-    for (const type of ["access", "debug"]) {
+    for (const type of ["debug", "access"]) {
         const target = $(type).querySelector(".log");
         const button = $(type).querySelector("button");
         const path = "log/" + type;
@@ -37,10 +37,11 @@ ready.then(async ok => {
             renderLog(target, type, await api(path));
         } catch (error) {
             renderLog(target, type, "");
-            if (error.status !== 404) target.textContent = t("request-failed");
+            if (error.status === 400) target.textContent = t("log-disabled");
+            else if (error.status !== 404) target.textContent = t("request-failed");
         }
         button.onclick = async () => {
-            if (!confirm(button.textContent + "?")) return;
+            if (!await confirmAction(button.textContent)) return;
             button.disabled = true;
             try {
                 await api(path, null, "DELETE");

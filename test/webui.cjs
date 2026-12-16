@@ -10,7 +10,8 @@ const door = {state:"closed", statusFresh:true, position_current:0, light:false}
 const sensor = {temperature:21.7, humidity:56, pressure:1013, lux:234};
 const device = {name:"Garage", lang:"de", sensorUpdateInterval:10000, tempUnit:0, thresholdTemp:0.5,
     thresholdLight:10, thresholdHumidity:1, thresholdPressure:1, externalSensorSet:true, externalSensor:1,
-    hcpProfile:"legacy", hcpAddress:2, hcpExpert:false, hcpPause:true, logLevel:2, logAccess:true};
+    hcpProfile:"legacy", hcpAddress:2, hcpExpert:false, hcpPause:true, logLevel:2, logAccess:true,
+    buzzerSet:true, buzzerTune:1};
 const fixtures = {
     auth:{token:"fixture"}, status:{door, sensor},
     info:{name:"PandaGarage", rssi:-65, ip:"192.168.1.30", mac:"12:34:56:78:9A:BC",
@@ -72,7 +73,10 @@ async function test() {
         page.setDefaultTimeout(4000);
         const errors = [];
         page.on("pageerror", error => { errors.push(error.message); console.error(error); });
-        page.on("dialog", dialog => dialog.accept());
+        page.on("dialog", dialog => {
+            errors.push("Unexpected browser dialog: " + dialog.message());
+            return dialog.dismiss();
+        });
         await page.route("https://**", route => route.abort());
         async function open(url) {
             await page.goto(url);
@@ -80,8 +84,31 @@ async function test() {
             await page.locator(".busy").first().waitFor({state:"detached"});
         }
         async function shot(name) {
-            if (process.env.PG_SHOTS) await page.screenshot({path:path.join(process.env.PG_SHOTS, name + ".png"),fullPage:true});
+            if (!process.env.PG_SHOTS) return;
+            await page.evaluate(() => Promise.allSettled(document.getAnimations()
+                .filter(animation => animation.transitionProperty === "opacity")
+                .map(animation => animation.finished)));
+            await page.screenshot({path:path.join(process.env.PG_SHOTS, name + ".png"),fullPage:true});
         }
+        // Hold the response until the placeholder has actually been painted.
+        const request = new Promise(resolve => page.route("**/api/settings/device", resolve, {times:1}));
+        await page.goto("/settings/device");
+        const pending = await request;
+        const panel = page.locator("#settings > .panel").first();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector("#settings")).opacity === "1");
+        const height = await panel.evaluate(el => {
+            window.fades = [];
+            el.addEventListener("transitionrun", event => {
+                if (event.propertyName === "opacity") window.fades.push(event.pseudoElement || "content");
+            });
+            return el.offsetHeight;
+        });
+        await pending.continue();
+        await page.waitForFunction(() => window.fades.includes("::before") && window.fades.includes("content"));
+        assert.equal(await panel.evaluate(el => el.offsetHeight), height);
+        await page.emulateMedia({reducedMotion:"reduce"});
+        assert.equal(await panel.evaluate(el => getComputedStyle(el,"::before").transitionDuration), "0s");
+        await page.emulateMedia({reducedMotion:"no-preference"});
         await open("/");
         await page.waitForSelector("#btn-door-up:enabled");
         await shot("desktop");
@@ -134,17 +161,70 @@ async function test() {
         await page.check("#hcp-expert-mode");
         await page.waitForSelector("#hcp-read-statistics:visible");
         await open("/logs");
+        assert.deepEqual(await page.locator("section").evaluateAll(nodes => nodes.map(n => n.id)), ["debug", "access"]);
         assert.match(await page.textContent("#debug"), /<b>test<\/b>/);
         await page.click("#debug button");
+        await page.click("dialog [value=cancel]");
+        assert.equal(await page.isEnabled("#debug button"), true);
+        await page.click("#debug button");
+        await page.click("dialog [value=confirm]");
         await page.waitForSelector("#debug .actions[hidden]", {state:"attached"});
+        await page.route("**/api/log/debug", route => route.fulfill({status:200, body:""}));
+        await page.route("**/api/log/access", route => route.fulfill({status:400}));
+        await open("/logs");
+        assert.equal(await page.textContent("#debug .log"), "Keine Protokolle gefunden");
+        assert.equal(await page.textContent("#access .log"), "Protokollierung deaktiviert");
+        assert.equal(await page.locator(".actions:visible").count(), 0);
+        await page.unroute("**/api/log/debug");
+        for (const [url, id] of [["/settings","btn-restart"], ["/settings/wifi","ap"]]) {
+            await open(url);
+            await page.click("#" + id);
+            await page.waitForSelector("dialog[open]");
+            await page.keyboard.press("Escape");
+            await page.waitForSelector("dialog", {state:"detached"});
+        }
+        await page.setViewportSize({width:1100,height:800});
         await open("/settings/device");
+        const tune = await page.locator("[name=buzzerTune]").boundingBox();
+        const play = await page.locator("#play").boundingBox();
+        assert.equal(play.height, tune.height);
+        assert.equal(play.y, tune.y);
+        await page.setViewportSize({width:390,height:844});
         await shot("device");
+        const reset = page.locator("#reset");
+        const resets = [];
+        page.on("request", req => { if (req.url().endsWith("/api/reset")) resets.push(req.method()); });
+        await reset.click();
+        assert.equal(await page.locator("dialog").count(), 0);
+        await page.mouse.down();
+        await page.waitForFunction(() => parseFloat(document.querySelector("#reset").style.getPropertyValue("--remaining")) < 90);
+        await page.mouse.up();
+        assert.equal(await reset.evaluate(el => el.style.getPropertyValue("--remaining")), "");
+        const started = Date.now();
+        await page.mouse.down();
+        await page.waitForFunction(() => parseFloat(document.querySelector("#reset").style.getPropertyValue("--remaining")) < 48);
+        await shot("holding");
+        await page.waitForSelector("dialog[open]");
+        assert.ok(Date.now() - started >= 3000);
+        await page.mouse.up();
+        await shot("confirm");
+        await page.click("dialog [value=cancel]");
+        await reset.focus();
+        await page.keyboard.down("Space");
+        await page.waitForSelector("dialog[open]");
+        await page.keyboard.up("Space");
+        assert.deepEqual(resets, []);
+        await page.click("dialog [value=confirm]");
+        await page.waitForSelector("#notice:visible");
+        assert.deepEqual(resets, ["POST"]);
+        await open("/settings/device");
         await page.selectOption("[name=hcpProfile]", "gateway");
         assert.equal(await page.inputValue("[name=hcpAddress]"), "42");
         const downloading = page.waitForEvent("download");
         await page.click("#diagnose");
         const download = await downloading;
         assert.equal(download.suggestedFilename(),"PandaGarage-Diagnostics.zip");
+        await page.unroute("**/api/log/access");
         if (process.env.PG_SHOTS) await download.saveAs(path.join(process.env.PG_SHOTS, "diagnostics.zip"));
         await page.click("#btn-save");
         await page.waitForSelector("#notice:visible");

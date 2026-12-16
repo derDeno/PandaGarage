@@ -565,6 +565,17 @@ void setupFileRoutes(AsyncWebServer &server) {
         });
 }
 
+static void sendLogFile(AsyncWebServerRequest *request, const char *path, const char *contentType) {
+    File file = LittleFS.open(path, "r");
+    if (!file) {
+        request->send(404, "text/plain", "Log file not found!");
+        return;
+    }
+
+    // The filesystem overload tries a missing .gz fallback for zero-byte logs.
+    request->send(file, path, contentType, true);
+}
+
 void setupApiRoutes(AsyncWebServer &server) {
 
     // simple token check endpoint
@@ -877,19 +888,11 @@ void setupApiRoutes(AsyncWebServer &server) {
     });
 
     server.on("/api/log/debug", HTTP_GET, [](AsyncWebServerRequest *request) {
-        if (LittleFS.exists("/log.csv")) {
-            request->send(LittleFS, "/log.csv", "text/csv", true);
-        } else {
-            request->send(404, "text/plain", "Debug log file not found!");
-        }
+        sendLogFile(request, "/log.csv", "text/csv");
     });
 
     server.on("/api/log/access", HTTP_GET, [](AsyncWebServerRequest *request) {
-        if (LittleFS.exists("/log-access.txt")) {
-            request->send(LittleFS, "/log-access.txt", "text/plain", true);
-        } else {
-            request->send(404, "text/plain", "Access log file not found!");
-        }
+        sendLogFile(request, "/log-access.txt", "text/plain");
     });
 
     server.on("/api/log/debug", HTTP_DELETE, [](AsyncWebServerRequest *request) {

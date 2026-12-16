@@ -44,7 +44,7 @@ export async function diagnostics() {
         try {
             files.push([name, new TextEncoder().encode(await api(path))]);
         } catch (error) {
-            if (path === "diagnose" || error.status !== 404) throw error;
+            if (path === "diagnose" || ![400, 404].includes(error.status)) throw error;
         }
     }
     const link = document.createElement("a");

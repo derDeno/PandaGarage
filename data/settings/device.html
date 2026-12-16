@@ -56,7 +56,7 @@
   <section class="panel stack" id="hcp-settings" hidden>
     <h2>Hörmann HCP2</h2>
     <div class="grid">
-      <label class="field"><span i18n="hcp-profile"></span><select name="hcpProfile"><option value="legacy">UAP 1 (Legacy · 0x05)</option><option value="gateway">IoT Gateway (0x2E)</option></select></label>
+      <label class="field"><span i18n="hcp-profile"></span><select name="hcpProfile"><option value="legacy">UAP 1 (Legacy, 0x05)</option><option value="gateway">IoT Gateway (0x2E)</option></select></label>
       <label class="field"><span i18n="hcp-address"></span><select name="hcpAddress"><option value="2">0x02 (2)</option><option value="42">0x2A (42)</option></select></label>
     </div>
     <label class="switch"><span i18n="hcp-expert"></span><input role="switch" type="checkbox" name="hcpExpert"></label>
@@ -74,7 +74,7 @@
 <section class="panel stack section-title">
   <h2 i18n="title-reset-device-1"></h2>
   <p i18n="text-reset-device-1"></p>
-  <button class="danger" id="reset" i18n="btn-reset"></button>
+  <button type="button" class="danger" id="reset" i18n="btn-hold-reset" data-label="btn-hold-reset"></button>
 </section>
 </main>
 </body>

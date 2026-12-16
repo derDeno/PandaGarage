@@ -2,7 +2,7 @@
 :root {
   --bg:#f6f7fa; --paper:#fff; --ink:#191c2b; --muted:#60677a; --line:#e1e4ec;
   --accent:#6042ce; --tint:#f0edff; --red:#c13343; --green:#147454; --amber:#925509;
-  --radius:18px; --pad:clamp(20px,3vw,34px);
+  --radius:18px; --pad:clamp(20px,3vw,34px); --reveal:220ms;
   font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
   color:var(--ink); background:var(--bg); accent-color:var(--accent);
 }
@@ -17,13 +17,19 @@ button,.button,.inline,nav,nav a,.brand,.locale,header .wrap,.switch,.headline,.
 }
 button,.button {
   font-size:.94rem; font-weight:600; min-height:46px; padding:10px 16px; justify-content:center;
-  text-decoration:none; line-height:1.3; transition:background .15s,transform .15s;
+  text-decoration:none; line-height:1.3; transition:background .15s,transform .15s,opacity var(--reveal) ease-out;
 }
 button,.button,summary,select,input[type=checkbox],.switch {cursor:pointer}
 button:active:not(:disabled),.button:active {transform:scale(.97)}
 button:disabled,input:disabled,select:disabled {cursor:default; opacity:.5}
 .primary {background:var(--accent); border-color:transparent; color:white}
 .danger {color:var(--red)}
+#play {align-self:end}
+#reset {position:relative; overflow:hidden; user-select:none; -webkit-touch-callout:none; transform:none}
+#reset::before {
+  content:attr(aria-label); position:absolute; inset:0; display:grid; place-items:center; padding:inherit;
+  color:white; background:var(--red); clip-path:inset(0 var(--remaining,100%) 0 0);
+}
 .icon {flex:none; width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
 .wrap {width:min(1080px,92%); margin-inline:auto}
 header {background:var(--paper); border-bottom:1px solid var(--line)}
@@ -61,7 +67,7 @@ h3,h6 {font-size:1rem}
 .readout {min-height:36px; gap:16px}
 .readout strong {font-size:1.5rem; letter-spacing:-.032em; font-weight:650}
 .readout span {font-size:1.15rem; color:#515a75; font-variant-numeric:tabular-nums}
-.readout span:not(.skeleton) {border-left:1px solid #c5cbdd; padding-left:16px}
+.readout span {border-left:1px solid #c5cbdd; padding-left:16px}
 .controls {display:grid; align-content:center; padding:clamp(26px,3.4vw,44px); gap:16px}
 .controls h2 {margin-bottom:5px}
 .motion,.presets,.grid,.metrics {display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -89,13 +95,33 @@ h3,h6 {font-size:1rem}
 .temperature {color:#cd5734!important}
 .humidity {color:#2579c6!important}
 .lux {color:#b77700!important}
-.loading main,.loading nav,.loading .locale {visibility:hidden}
-.loading main::before,.busy::before,.skeleton {
-  content:""; display:inline-block; width:4em; height:1em; vertical-align:middle; border-radius:6px;
-  background:linear-gradient(110deg,#dce0ec 25%,#ecedf6 45%,#dce0ec 65%); background-size:250% 100%; animation:pulse 1.6s linear infinite;
+/* Keep placeholders out of the layout so the content can appear underneath. */
+main,#settings>.panel,#info,.log,#scan,.readout>*,.metric strong {position:relative}
+:where(main,#settings>.panel,#info,.log,#scan,.readout>*,.metric strong)::before {
+  content:""; position:absolute; inset:0; z-index:1; pointer-events:none; border-radius:var(--radius);
+  background:linear-gradient(110deg,#dce0ec 25%,#ecedf6 45%,#dce0ec 65%); background-size:250% 100%;
+  opacity:0; transition:opacity var(--reveal) ease-out;
 }
-.loading main::before,.busy::before {visibility:visible; width:100%; height:10rem; border-radius:var(--radius)}
-.busy>* {display:none!important}
+main::before {inset-block:auto; height:10rem}
+#info,.log,.log+.actions {
+  interpolate-size:allow-keywords;
+  transition:height var(--reveal) ease-out,opacity var(--reveal) ease-out,margin-top var(--reveal) ease-out;
+}
+#info {overflow:clip}
+#info.busy,.log.busy {height:10rem}
+.log.busy+.actions {height:0}
+#scan::before,.readout>*::before,.metric strong::before {border-radius:6px; height:1em; margin-block:auto}
+#scan::before {width:6rem; margin-inline:auto}
+.loading main::before,#settings.busy>.panel::before,.busy::before,.skeleton::before {
+  opacity:1; animation:pulse 1.6s linear infinite; transition:none;
+}
+.loading main>*,.loading nav,.loading .locale,#settings.busy>.panel>*,#settings.busy>#btn-save,#settings.busy+.section-title,
+.log.busy+.actions,#scan.busy>*,.skeleton+small {opacity:0; visibility:hidden}
+main>*,nav,.locale,#settings>.panel>:not(button),#scan>*,.metric small {transition:opacity var(--reveal) ease-out}
+.readout>*,.metric strong {display:inline-block; transition:color var(--reveal) ease-out}
+.readout>.skeleton,.metric .skeleton {width:4em; max-width:100%; color:transparent}
+.skeleton::after {content:"\200b"} /* Keep the same text baseline while empty. */
+.metric strong::before {width:min(4em,28vw)}
 @keyframes pulse {to {background-position:-250% 0}}
 aside,#notice {font-size:.94rem; padding:14px 18px; border-radius:12px; background:#fff3dc; margin-bottom:16px}
 #notice {position:fixed; z-index:5; left:50%; transform:translateX(-50%); bottom:12px; width:max-content; max-width:90vw; background:#23273a; color:white; box-shadow:0 5px 18px #0002}
@@ -121,6 +147,11 @@ p,small,.muted,.small {color:var(--muted); font-size:.92rem}
 .list a::after {content:""; width:8px; height:8px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); margin-left:auto}
 progress {accent-color:var(--accent); width:100%}
 .actions {display:flex; gap:12px; flex-wrap:wrap; justify-content:space-between}
+dialog.panel {width:min(440px,92%); color:var(--ink); overflow-wrap:anywhere; box-shadow:0 16px 60px #191c2b33}
+dialog::backdrop {background:#191c2b80}
+dialog .actions {justify-content:flex-end}
+dialog .danger {background:var(--red); border-color:transparent; color:white}
+dialog .danger:enabled:hover {background:#a22333}
 details {border-top:1px solid var(--line); padding-top:15px}
 summary {font-weight:600; padding-block:6px}
 @media (hover:hover) {
@@ -210,6 +241,8 @@ dt {color:var(--muted)}
 #hcp-diagnostics .grid,.facts.grid {column-gap:40px}
 #hcp-diagnostics ol {padding:0; list-style:none}
 .table-responsive,.log {overflow:auto}
+[data-page=logs] .panel {row-gap:0}
+.log,.log:not(.busy)+.actions {margin-top:18px}
 table {border-collapse:collapse; width:100%; text-align:left; font-size:.87rem}
 td,th {padding:8px; border-bottom:1px solid var(--line); white-space:nowrap}
 .log {max-height:42vh; font: .88rem/1.6 ui-monospace,Consolas,monospace}
@@ -217,7 +250,6 @@ td,th {padding:8px; border-bottom:1px solid var(--line); white-space:nowrap}
 .log span {display:block; color:var(--muted)}
 .level2 {color:var(--accent)}
 .level4 {color:var(--red)}
-#scan.busy::before {width:6rem; height:1em}
 #networks:empty {display:none}
 #networks button {overflow-wrap:anywhere; display:block}
 .compact h1 {margin-bottom:0}

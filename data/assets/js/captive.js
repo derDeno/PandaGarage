@@ -54,7 +54,7 @@ ready.then(ok => {
             await listen("scan", "scan-finished", network => {
                 if (!network.ssid) return;
                 const button = document.createElement("button");
-                button.textContent = network.ssid + " · " + network.rssi + " dBm";
+                button.textContent = network.ssid + " (" + network.rssi + " dBm)";
                 button.onclick = () => {
                     wifi.ssid.value = network.ssid;
                     wifi.pwd.value = "";

@@ -6,6 +6,56 @@ function restarting(message, redirect = true) {
     if (redirect) setTimeout(() => location.replace("/"), 8000);
 }
 
+function onHold(button, complete) {
+    let frame, input;
+    function cancel() {
+        cancelAnimationFrame(frame);
+        input = undefined;
+        button.style.removeProperty("--remaining");
+    }
+    function start(source) {
+        if (input !== undefined || button.disabled) return;
+        input = source;
+        const startTime = performance.now();
+        function advance() {
+            const progress = (performance.now() - startTime) / 3000;
+            if (button.disabled || document.hidden) return cancel();
+            if (progress >= 1) {
+                cancel();
+                complete();
+                return;
+            }
+            button.style.setProperty("--remaining", (1 - progress) * 100 + "%");
+            frame = requestAnimationFrame(advance);
+        }
+        advance();
+    }
+    button.onpointerdown = event => {
+        if (event.isPrimary && event.button === 0) start(event.pointerId);
+    };
+    button.onpointermove = event => {
+        if (input !== event.pointerId) return;
+        // Touch input can stay captured after the finger leaves the button.
+        const rect = button.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) cancel();
+    };
+    button.onpointerup = button.onpointercancel = button.onpointerleave = button.onlostpointercapture = event => {
+        if (input === event.pointerId) cancel();
+    };
+    button.oncontextmenu = event => event.preventDefault();
+    button.onkeydown = event => {
+        if (event.key === "Escape") cancel();
+        if (event.key !== " " && event.key !== "Enter") return;
+        event.preventDefault();
+        if (!event.repeat) start(event.key);
+    };
+    button.onkeyup = event => { if (input === event.key) cancel(); };
+    button.onblur = cancel;
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
+}
+
 function deviceSettings(fields, data) {
     const hasHcp = !!data.hcpProfile;
     $("hcp-settings").hidden = !hasHcp;
@@ -124,8 +174,11 @@ ready.then(async ok => {
     for (const [id, path] of [["btn-restart","restart"], ["reset","reset"], ["ap","settings/ap"]]) {
         const button = $(id);
         if (!button) continue;
-        button.onclick = async () => {
-            if (!confirm(id === "reset" ? t("text-reset-device-3") + "\n" + t("text-reset-device-2") : button.textContent + "?")) return;
+        async function run() {
+            const confirmed = id === "reset"
+                ? await confirmAction(t("btn-reset"), t("text-reset-device-3"), t("text-reset-device-2"))
+                : await confirmAction(button.textContent);
+            if (!confirmed) return;
             button.disabled = true;
             try {
                 await api(path, null);
@@ -135,7 +188,9 @@ ready.then(async ok => {
                 button.disabled = false;
                 failed(error);
             }
-        };
+        }
+        if (id === "reset") onHold(button, run);
+        else button.onclick = run;
     }
     const form = $("settings");
     if (!form) return;

@@ -30,7 +30,9 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-Merging a pull request from this repository's `dev` branch into `main` creates a draft release for **HW-2 only**. HW-1 is maintained on a separate legacy branch. The tag comes from `VERSION` in `src/config.h`. The WebUI version comes from `data/version.txt`.
+Build firmware and filesystem images for **HW-2 only**. HW-1 is legacy code and no longer receives new builds. Use `pio run -e HW-2` for the firmware and `pio run -e HW-2 -t buildfs` for the filesystem.
+
+Merging a pull request from this repository's `dev` branch into `main` creates a draft release. The tag comes from `VERSION` in `src/config.h`. The WebUI version comes from `data/version.txt`.
 
 - For OTA updates, select `PandaGarage-HW-2-firmware-<version>.bin` for the firmware and `PandaGarage-HW-2-filesystem-<version>.bin` for the WebUI.
 - For a fresh installation, flash `PandaGarage-HW-2-full-<version>.bin` at offset `0x0`. This 8 MiB image overwrites the entire flash, including saved settings.

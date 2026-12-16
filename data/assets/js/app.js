@@ -51,7 +51,7 @@ function translate() {
     document.querySelectorAll("[i18n]").forEach(node => node.textContent = t(node.getAttribute("i18n")));
     document.querySelectorAll("[data-label]").forEach(node => node.setAttribute("aria-label", t(node.dataset.label)));
     const title = document.querySelector("h1");
-    if (title) document.title = title.textContent + " · PandaGarage";
+    if (title) document.title = title.textContent + " – PandaGarage";
 }
 
 async function request(url, options = {}, timeout = 7000) {
@@ -104,6 +104,34 @@ function notice(message = "", error = false) {
 }
 function failed(error) {
     notice(t(error.status === 503 ? "busy" : "request-failed"), true);
+}
+function confirmAction(label, question = label + "?", warning = "") {
+    const dialog = document.createElement("dialog");
+    dialog.className = "panel";
+    dialog.setAttribute("aria-labelledby", "confirm-title");
+    dialog.innerHTML = `<form method="dialog" class="stack">
+        <h2 id="confirm-title" tabindex="-1" autofocus></h2>
+        <p id="confirm-warning"></p>
+        <div class="actions">
+            <button value="cancel"></button>
+            <button value="confirm" class="danger"></button>
+        </div>
+    </form>`;
+    dialog.querySelector("h2").textContent = question;
+    const message = dialog.querySelector("p");
+    message.hidden = !warning;
+    message.textContent = warning;
+    if (warning) dialog.setAttribute("aria-describedby", message.id);
+    dialog.querySelector("[value=cancel]").textContent = t("btn-cancel");
+    dialog.querySelector("[value=confirm]").textContent = label;
+    document.body.append(dialog);
+    return new Promise(resolve => {
+        dialog.onclose = () => {
+            dialog.remove();
+            resolve(dialog.returnValue === "confirm");
+        };
+        dialog.showModal();
+    });
 }
 async function action(button, handler) {
     if (button.disabled) return;
