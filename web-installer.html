@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PandaGarage Installer</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="assets/style.css">
+  <!-- Some stats to understand how the installer is being used. Thank you!  -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=GTM-WQHPS55H"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag() { dataLayer.push(arguments); }
+    gtag('js', new Date());
+    gtag('config', 'GTM-WQHPS55H');
+  </script>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+</head>
+
+<body>
+  <!-- Particles -->
+  <div id="particles"></div>
+
+  <!-- Content -->
+  <main class="container">
+    <div class="center">
+      <img src="icon.svg" alt="" class="logo">
+
+      <h1 class="title">PandaGarage Installer</h1>
+      <p>Choose the revision printed on your board.</p>
+      <p class="help">Erasing the device clears all settings, including Wi-Fi.
+        <a href="settings/update/">Updating an existing board?</a>
+      </p>
+
+      <h2>PandaGarage rev 2.0</h2>
+      <p>Firmware and WebUI 2.0.0</p>
+      <esp-web-install-button manifest="firmware/manifest_rev_2.0.json">
+        <button type="button" class="btn" slot="activate">Connect to rev 2.0</button>
+      </esp-web-install-button>
+
+      <p class="help"><a href="https://github.com/derDeno/PandaGarage/releases/tag/2.0.0">Release and sources</a> ·
+        <a href="migration-2-0/">Moving to 2.0</a></p>
+
+      <h2>PandaGarage rev 1.0</h2>
+      <p>Legacy firmware 0.2.1</p>
+      <esp-web-install-button manifest="firmware/manifest_rev_1.0.json">
+        <button type="button" class="btn" slot="activate">Connect to rev 1.0</button>
+      </esp-web-install-button>
+      <p class="loading">Waiting for ESP Web Tools. If this persists, check your connection and enable JavaScript.</p>
+      <footer>
+        PandaHCP Core by DNO Labs — <a href="https://github.com/derDeno/PandaGarage">https://github.com/derDeno/PandaGarage</a>
+        <nav aria-label="HW-2 licenses">
+          <a href="firmware/PandaGarage-LICENSE.txt">Application license</a> ·
+          <a href="firmware/PandaHCP-LICENSE.txt">Core license</a> ·
+          <a href="firmware/THIRD-PARTY-NOTICES.txt">Third-party notices</a>
+        </nav>
+      </footer>
+    </div>
+  </main>
+
+  <script src="assets/particles.min.js"></script>
+  <script>
+    particlesJS.load('particles', 'assets/particles.json');
+  </script>
+</body>
+
+</html>

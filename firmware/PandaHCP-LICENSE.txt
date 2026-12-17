@@ -1,0 +1,63 @@
+PandaHCP Core noncommercial binary license 1.0
+Copyright (c) 2026 DNO Labs
+
+1. Scope and permission
+
+This license covers contributions by DNO Labs to the PandaHCP Core binary,
+public headers and example code in this package. For noncommercial
+purposes, you have a worldwide, royalty-free, nonexclusive license to
+
+- use and copy the Core on any compatible hardware,
+- link the supplied binary into your own firmware,
+- modify the public headers and examples, and
+- distribute the unmodified binary, on its own or linked into firmware,
+  and the headers and examples, with or without your changes, free of charge.
+
+You may use the Core privately on a board you bought or built yourself.
+Linking includes the normal changes made by the toolchain. This license
+does not require you to publish your own source code or entitle you to
+the private Core source code.
+
+2. Sharing and attribution
+
+If you share this package, any part of it or firmware containing the Core,
+give each recipient this complete license and include the following credit
+in an accompanying README, documentation or credits screen.
+
+PandaHCP Core by DNO Labs — https://github.com/derDeno/PandaGarage
+
+Private use without redistribution requires no public credit. No startup
+message or on-device display is required.
+
+3. Commercial use
+
+Noncommercial means the use is not primarily intended for or directed
+toward commercial advantage or monetary compensation. Selling the Core or
+linked firmware, supplying it preinstalled on boards for sale, bundling it
+with a paid product or providing paid integration or services using the
+Core requires a separate written agreement with the copyright holder,
+even if the software itself is listed as free.
+
+4. Other rights
+
+Third-party components retain their own licenses. You may modify LGPL
+components, relink the Core with modified versions for your own use and
+reverse engineer the combined work to debug those modifications.
+This license does not restrict independent implementations or rights
+under mandatory law. All other rights in the Core are reserved.
+The software is provided as is, without warranty to the extent permitted
+by law.
+
+Third-party notice for ArduinoJson 7.4.3
+https://github.com/bblanchon/ArduinoJson
+
+The MIT License (MIT)
+---------------------
+
+Copyright © 2014-2026, Benoit BLANCHON
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
