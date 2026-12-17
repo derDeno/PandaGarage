@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/dashboard.js"></script>
+</head>
+<body class="loading" data-page="dashboard">
+<main class="wrap dashboard">
+<div class="headline">
+  <h1 i18n="nav-settings-garage-door">Garage door</h1>
+  <span id="connection" class="connection pending" role="status">…</span>
+</div>
+<aside id="drive-hint" hidden role="status">
+  <strong i18n="drive-hint-title"></strong> <span i18n="drive-hint-text"></span>
+  <a href="/info#hcp-faults" i18n="hcp-faults"></a>
+</aside>
+<aside id="alert-update" hidden>
+  <span i18n="alert-fw-update-text"></span>
+  <a href="https://github.com/derDeno/PandaGarage/releases/latest/" target="_blank" rel="noopener" i18n="alert-fw-update-link"></a>
+</aside>
+<section class="panel garage" id="garage">
+  <div class="scene" id="door-container">
+    <svg id="garage-door-svg" viewBox="0 0 480 242" aria-hidden="true">
+      <defs>
+        <linearGradient id="wall" x2="0" y2="1">
+          <stop stop-color="#c1c6d8"/><stop offset=".14" stop-color="#fff"/><stop offset="1" stop-color="#e2e5ef"/>
+        </linearGradient>
+        <linearGradient id="slat" x2="0" y2="1">
+          <stop stop-color="#949bb3"/><stop offset=".08" stop-color="#727b95"/><stop offset="1" stop-color="#515a76"/>
+        </linearGradient>
+        <linearGradient id="shade">
+          <stop stop-opacity=".25"/><stop offset=".14" stop-opacity="0"/><stop offset=".9" stop-opacity="0"/><stop offset="1" stop-opacity=".18"/>
+        </linearGradient>
+        <linearGradient id="drive" x2="0" y2="1">
+          <stop stop-color="#bec4d7"/><stop offset="1" stop-color="#bec4d7" stop-opacity="0"/>
+        </linearGradient>
+        <pattern id="panel" width="228" height="28" patternUnits="userSpaceOnUse">
+          <path fill="url(#slat)" d="M0 0h228v28H0z"/>
+          <path stroke="#313951" stroke-width="2" d="M0 27h228"/>
+          <path stroke="#fff" opacity=".18" d="M0 2h228"/>
+        </pattern>
+        <clipPath id="frame"><path d="M0 0h228v140H0z"/></clipPath>
+        <g id="tree">
+          <path fill="#c6ccdd" d="M-21 0q21-6 44 0-22 5-44 0"/>
+          <path fill="#79998c" d="M-12-27q-11-8 0-43 12-39 24 0 11 35 0 43z"/>
+          <path fill="#527867" d="M-10-25Q7-37 5-86q22 53 5 61"/>
+          <path fill="#747e98" d="M-16-26h32L12 0h-24z"/>
+          <path fill="#434e6d" d="M7-26h9L12 0H4zM-17-28h34v5h-34z"/>
+        </g>
+      </defs>
+      <path fill="#dfe4f4" d="M8 201q-1-24 23-26 8-55 61-35h300q59-14 54 37 25-2 26 24"/>
+      <path fill="url(#drive)" d="M126 200h228l57 42H69z"/>
+      <path stroke="#b8bfd5" d="M0 201h480"/>
+      <path fill="url(#wall)" stroke="#c6cad9" d="M78 32h324v169H78z"/>
+      <path fill="#565f7a" d="M68 25h344v12H68z"/>
+      <path stroke="#8992ab" stroke-width="3" d="M68 26h344"/>
+      <path fill="#373f59" d="M120 55h240v146H120z"/>
+      <g transform="translate(126 61)" clip-path="url(#frame)">
+        <path id="interior" fill="#262b41" d="M0 0h228v140H0z"/>
+        <path fill="#ffffff12" d="M0 140l33-24h162l33 24zM0 0l33 26v90L0 140z"/>
+        <g id="door-panels">
+          <path fill="url(#panel)" d="M0 0h228v140H0z"/>
+          <rect x="99" y="120" width="30" height="5" rx="2.5" fill="#303850"/>
+          <path stroke="#303850" stroke-width="6" d="M0 140h228"/>
+        </g>
+        <path fill="url(#shade)" d="M0 0h228v140H0z"/>
+      </g>
+      <path fill="#414b66" d="M92 80h13v23H92zM375 80h13v23h-13z"/>
+      <path id="lamps" fill="#c4ccde" d="M94 86h9v12h-9zM377 86h9v12h-9z"/>
+      <use href="#tree" x="61" y="203"/><use href="#tree" x="419" y="203"/>
+    </svg>
+    <div class="readout" aria-live="polite">
+      <strong id="door-status-val" class="skeleton"></strong>
+      <span id="door-position-val" class="skeleton"></span>
+    </div>
+  </div>
+  <div class="controls">
+    <h2 i18n="controls"></h2>
+    <div class="motion">
+      <button id="btn-door-up" data-action="open" data-icon="up" disabled><span i18n="btn-up"></span></button>
+      <button id="btn-door-stop" data-action="stop" data-icon="stop" disabled><span i18n="btn-stop"></span></button>
+      <button id="btn-door-down" data-action="close" data-icon="down" disabled><span i18n="btn-down"></span></button>
+    </div>
+    <div class="presets">
+      <button id="btn-door-half" data-action="half" data-icon="half" disabled><span i18n="btn-half"></span></button>
+      <button id="btn-door-vent" data-action="vent" data-icon="vent" disabled><span i18n="btn-vent"></span></button>
+    </div>
+    <label class="switch lamp" data-icon="bulb"><span i18n="title-light"></span><input id="switch-light" role="switch" type="checkbox" disabled></label>
+  </div>
+</section>
+<h2 class="section-title" i18n="title-sensors"></h2>
+<div id="sensor-row" class="metrics"></div>
+<div id="external" class="metrics" hidden></div>
+</main>
+</body>
+</html>

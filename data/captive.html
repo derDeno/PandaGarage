@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/captive.js"></script>
+</head>
+<body class="loading" data-page="captive">
+<main class="wrap compact">
+<div class="panel stack">
+  <progress id="steps" max="4" value="1" aria-label="Setup"></progress>
+  <section class="stack">
+    <h1 i18n="title-welcome"></h1>
+    <p i18n="text-lets-start"></p>
+    <button class="primary" id="start" i18n="btn-go"></button>
+  </section>
+  <form class="stack" id="device" hidden>
+    <h2 i18n="title-set-device-name"></h2>
+    <p i18n="text-set-device-name"></p>
+    <label class="field"><span i18n="input-device-name"></span><input name="name" required maxlength="64"></label>
+    <button class="primary" id="next" i18n="btn-next-step"></button>
+  </form>
+  <section class="stack" hidden>
+    <h2 i18n="title-connect-wifi-2"></h2>
+    <button id="scan" data-icon="wifi"><span i18n="btn-scan-networks"></span></button>
+    <div id="networks" class="list"></div>
+    <form class="stack" id="wifi">
+      <label class="field"><span i18n="input-ssid"></span><input name="ssid" required maxlength="32" autocomplete="off"></label>
+      <label class="field"><span i18n="text-connect-pwd"></span><span class="secret"><input type="password" name="pwd" autocomplete="new-password" maxlength="63"></span></label>
+      <button class="primary" id="connect" i18n="btn-save-connect"></button>
+    </form>
+  </section>
+  <section class="stack" hidden>
+    <h2 i18n="title-ready"></h2>
+    <p i18n="text-ready-1"></p>
+    <p i18n="text-ready-2"></p>
+    <dl class="facts">
+      <div><dt i18n="text-panda-ssid"></dt><dd id="ssid"></dd></div>
+      <div><dt i18n="text-panda-ip"></dt><dd id="ip"></dd></div>
+      <div><dt i18n="text-panda-pwd"></dt><dd id="pwd"></dd></div>
+    </dl>
+    <button class="primary" id="finish" i18n="btn-restart-now"></button>
+  </section>
+</div>
+</main>
+</body>
+</html>

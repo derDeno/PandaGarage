@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/settings.js"></script>
+</head>
+<body class="loading" data-page="wifi">
+<main class="wrap narrow">
+<a class="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
+<h1 i18n="title-wifi-change"></h1>
+<form class="stack" id="settings">
+  <section class="panel stack">
+    <h2 i18n="title-wifi-manual"></h2>
+    <p i18n="manual-wifi"></p>
+    <label class="field"><span i18n="input-ssid"></span><input name="ssid" required maxlength="32" autocomplete="off"></label>
+    <label class="field"><span i18n="input-pwd"></span><span class="secret"><input type="password" name="pwd" autocomplete="new-password" maxlength="63"></span></label>
+  </section>
+  <button class="primary" id="btn-save" disabled i18n="btn-save-connect"></button>
+</form>
+<section class="panel stack section-title">
+  <h2 i18n="title-wifi-ap"></h2>
+  <p i18n="text-wifi-5"></p>
+  <button id="ap" i18n="btn-restart-ap"></button>
+</section>
+</main>
+</body>
+</html>

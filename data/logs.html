@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/logs.js"></script>
+</head>
+<body class="loading" data-page="logs">
+<main class="wrap ">
+<h1 i18n="nav-logs"></h1>
+<div class="stack">
+  <section class="panel stack" id="debug">
+    <h2 i18n="log-debug"></h2>
+    <div class="log busy" tabindex="0"></div>
+    <div class="actions">
+      <a class="button" href="/api/log/debug" download data-icon="update"><span i18n="btn-download-log-debug"></span></a>
+      <button class="danger" i18n="btn-delete-log-debug" disabled></button>
+    </div>
+  </section>
+  <section class="panel stack" id="access">
+    <h2 i18n="log-access"></h2>
+    <div class="log busy" tabindex="0"></div>
+    <div class="actions">
+      <a class="button" href="/api/log/access" download data-icon="update"><span i18n="btn-download-log-access"></span></a>
+      <button class="danger" i18n="btn-delete-log-access" disabled></button>
+    </div>
+  </section>
+</div>
+</main>
+</body>
+</html>

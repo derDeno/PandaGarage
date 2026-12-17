@@ -1,0 +1,59 @@
+# PandaGarage licensing
+
+Copyright (c) 2026 DNO Labs
+https://github.com/derDeno/PandaGarage
+
+These terms apply to the materials supplied with this version, to the extent
+DNO Labs has the right to license them. Earlier releases keep their own terms.
+
+## Application and WebUI
+
+The PandaGarage application, WebUI and build scripts outside lib/PandaHCP
+are licensed under the PolyForm Noncommercial License 1.0.0.
+When sharing any part, including a modified version, pass on the license
+text or the following URL and preserve the Required Notice.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Required Notice: Copyright (c) 2026 DNO Labs (https://github.com/derDeno/PandaGarage)
+
+## PandaHCP Core
+
+The binary, public headers and example in lib/PandaHCP have their own
+[PandaHCP Core noncommercial binary license 1.0](lib/PandaHCP/LICENSE).
+It also applies to the Core when linked into a firmware image.
+
+When sharing a PandaGarage firmware build, include this file
+(PandaGarage-LICENSE.txt), the complete Core license (PandaHCP-LICENSE.txt),
+the credit below and applicable third-party notices. The Core license
+explains where to put the credit. If you use only the Core in your own
+application, the PandaGarage application license does not apply to your code.
+
+PandaHCP Core by DNO Labs — https://github.com/derDeno/PandaGarage
+
+## Hardware and design files
+
+CAD files, PCB layouts, schematics and other hardware design documents
+are licensed under Creative Commons Attribution-NonCommercial-ShareAlike
+4.0 International. When sharing, credit the creator, link the license,
+indicate changes and share adaptations under the same or a compatible
+license as specified in the terms.
+
+Attribution: DNO Labs, PandaGarage, https://github.com/derDeno/PandaGarage
+License: CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+## Third-party components and other rights
+
+Third-party components retain their own licenses. For firmware images
+see THIRD-PARTY-NOTICES.txt and LGPL-SOURCES.zip from the same release.
+Arduino-ESP32 (LGPL 2.1 or later), AsyncTCP and ESPAsyncWebServer (LGPL 3.0) are used under the GNU Lesser General
+Public License. As an additional permission for the application, you may
+modify the LGPL components, relink with modified versions for your own
+use and reverse engineer the combined work to debug those modifications.
+
+No trademark rights are granted. The design license covers copyright
+and similar rights in design files and grants no patent rights.
+
+For commercial licensing or questions, contact DNO Labs via
+https://github.com/derDeno/PandaGarage/issues without posting confidential
+details. Opening an issue does not grant permission.

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/settings.js"></script>
+</head>
+<body class="loading" data-page="device">
+<main class="wrap narrow">
+<a class="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
+<h1 i18n="title-device"></h1>
+<form class="stack busy" id="settings">
+  <section class="panel stack">
+    <div class="grid"><label class="field"><span i18n="input-device-name"></span><input name="name" required maxlength="64"></label><label class="field"><span i18n="input-device-language"></span><select name="lang"></select></label></div>
+    <button id="diagnose" type="button" data-icon="update"><span i18n="btn-diagnose"></span></button>
+  </section>
+  <section class="panel stack">
+    <h2 i18n="title-sensors"></h2>
+    <div class="grid">
+      <label class="field"><span i18n="input-temp"></span><select name="tempUnit"><option value="0">°C</option><option value="1">°F</option></select></label>
+      <label class="field"><span i18n="input-sensor-update"></span><input name="sensorUpdateInterval" type="number" min="500" max="600000" required></label>
+    </div>
+    <p i18n="text-sensor-threshold"></p>
+    <div class="grid">
+      <label class="field"><span i18n="input-threshold-temp"></span><input name="thresholdTemp" type="number" min="0" step="any" required></label>
+      <label class="field"><span i18n="input-threshold-hum"></span><input name="thresholdHumidity" type="number" min="0" step="1" required></label>
+      <label class="field"><span i18n="input-threshold-pres"></span><input name="thresholdPressure" type="number" min="0" step="1" required></label>
+      <label class="field"><span i18n="input-threshold-lux"></span><input name="thresholdLight" type="number" min="0" step="1" required></label>
+    </div>
+  </section>
+  <section class="panel stack">
+    <h2 i18n="title-sensors-ext"></h2>
+    <p i18n="text-sensor-ext-1"></p>
+    <label class="switch"><span i18n="input-activate"></span><input role="switch" type="checkbox" name="externalSensorSet"></label>
+    <div class="stack" hidden id="externalSensorSet">
+      <label class="field"><span i18n="input-sensor-ext"></span><select name="externalSensor"><option value="0">—</option><option value="1">AHT10</option><option value="2">SCD40</option><option value="3">SCD41</option><option value="4">CCS811</option><option value="5">VL6180X</option></select></label>
+      <label class="switch"><span i18n="input-combine-sensors"></span><input role="switch" type="checkbox" name="combineSensors"></label>
+    </div>
+  </section>
+  <section class="panel stack">
+    <h2 i18n="title-buzzer"></h2>
+    <label class="switch"><span i18n="input-activate"></span><input role="switch" type="checkbox" name="buzzerSet"></label>
+    <div class="stack" hidden id="buzzerSet">
+      <div class="grid">
+        <label class="field"><span i18n="input-buzzer-tune"></span><select name="buzzerTune"><option value="0">—</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+        <button id="play" type="button" i18n="btn-play"></button>
+      </div>
+      <label class="switch"><span i18n="input-buzzer-open"></span><input role="switch" type="checkbox" name="buzzerOpening"></label>
+      <label class="switch"><span i18n="input-buzzer-close"></span><input role="switch" type="checkbox" name="buzzerClosing"></label>
+    </div>
+  </section>
+  <section class="panel stack" id="hcp-settings" hidden>
+    <h2>Hörmann HCP2</h2>
+    <div class="grid">
+      <label class="field"><span i18n="hcp-profile"></span><select name="hcpProfile"><option value="legacy">UAP 1 (Legacy)</option><option value="gateway">IoT Gateway</option></select></label>
+      <label class="field"><span i18n="hcp-address"></span><select name="hcpAddress"><option value="2">0x02 (2)</option><option value="42">0x2A (42)</option></select></label>
+    </div>
+    <label class="switch"><span i18n="hcp-expert"></span><input role="switch" type="checkbox" name="hcpExpert"></label>
+    <p i18n="hcp-rescan"></p>
+    <label class="switch"><span i18n="hcp-pause"></span><input role="switch" type="checkbox" name="hcpPause"></label>
+  </section>
+  <section class="panel stack">
+    <h2 i18n="title-logging"></h2>
+    <label class="switch"><span i18n="input-log-access"></span><input role="switch" type="checkbox" name="logAccess"></label>
+    <p i18n="text-log-access"></p>
+    <label class="field"><span i18n="input-log-level"></span><select name="logLevel"><option value="0">—</option><option value="1">Debug</option><option value="2">Info</option><option value="3">Warning</option><option value="4">Error</option></select></label>
+  </section>
+  <button class="primary" id="btn-save" disabled i18n="btn-save"></button>
+</form>
+<section class="panel stack section-title">
+  <h2 i18n="title-reset-device-1"></h2>
+  <p i18n="text-reset-device-1"></p>
+  <button type="button" class="danger" id="reset" i18n="btn-hold-reset" data-label="btn-hold-reset"></button>
+</section>
+</main>
+</body>
+</html>

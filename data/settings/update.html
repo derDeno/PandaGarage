@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/settings.js"></script>
+</head>
+<body class="loading" data-page="update">
+<main class="wrap narrow">
+<a class="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
+<h1 i18n="title-update"></h1>
+<div class="stack">
+  <form class="panel stack" data-type="fw">
+    <label class="field"><span i18n="input-ota-firmware"></span><input name="file" type="file" accept=".bin" required></label>
+    <button class="primary" i18n="btn-update" disabled></button>
+  </form>
+  <form class="panel stack" data-type="fs">
+    <label class="field"><span i18n="input-ota-filesystem"></span><input name="file" type="file" accept=".bin" required></label>
+    <button class="primary" i18n="btn-update" disabled></button>
+  </form>
+  <div class="panel stack" id="progress" role="status" hidden>
+    <p i18n="text-ota-update"></p>
+    <progress max="100"></progress>
+  </div>
+</div>
+</main>
+</body>
+</html>

@@ -1,0 +1,130 @@
+name: Firmware release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Firmware version on main, for example 2.0.0'
+        type: string
+        required: true
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pandagarage-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.merged == true &&
+        github.event.pull_request.head.ref == 'dev' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Check firmware and filesystem versions
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          firmware=$(sed -nE 's/^#define[[:space:]]+VERSION[[:space:]]+"([^"]+)".*/\1/p' src/config.h)
+          filesystem=$(tr -d '\r' < data/version.txt)
+          pattern='^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
+          for version in "$firmware" "$filesystem"; do
+            if [[ ! "$version" =~ $pattern ]]; then
+              echo "Invalid firmware or filesystem version" >&2
+              exit 1
+            fi
+          done
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$REQUESTED_VERSION" != "$firmware" ]]; then
+            echo "Requested version does not match main ($firmware)" >&2
+            exit 1
+          fi
+          if [[ "$firmware" == 2.0.0 || "$firmware" == 2.0.0-* ]]; then
+            test "$firmware" = "$filesystem" || { echo "2.0.0 requires matching images" >&2; exit 1; }
+          fi
+          echo "FIRMWARE_VERSION=$firmware" >> "$GITHUB_ENV"
+          echo "FILESYSTEM_VERSION=$filesystem" >> "$GITHUB_ENV"
+
+      - name: Check existing tags and drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$FIRMWARE_VERSION" <<< "$tags"$'\n'"$releases"; then
+            echo "Tag or release $FIRMWARE_VERSION already exists. Review it before retrying." >&2
+            exit 1
+          fi
+
+      - name: Install PlatformIO
+        run: python -m pip install platformio==6.2.0
+
+      - name: Build HW-2 firmware and package flash images
+        shell: bash
+        run: |
+          set -euo pipefail
+          pio run -e HW-2
+          pio run -e HW-2 -t buildfs
+
+          mkdir release-assets
+          build=.pio/build/HW-2
+          python build_paths.py "$build/firmware.bin"
+          grep -Fq 'libPandaHCP.a(core.o)' "$build/firmware.map"
+          test "$(tr -d '\r' < "$build/webui/version.txt")" = "$FILESYSTEM_VERSION"
+          packages="$HOME/.platformio/packages"
+          prefix=release-assets/PandaGarage-HW-2
+          test "$(stat -c %s "$build/littlefs.bin")" -eq $((0x200000))
+          cp "$build/firmware.bin" "$prefix-firmware-${FIRMWARE_VERSION}.bin"
+          cp "$build/littlefs.bin" "$prefix-filesystem-${FILESYSTEM_VERSION}.bin"
+
+          # ESP32-S3 boot images and offsets from partitions-8mb.csv.
+          python "$packages/tool-esptoolpy/esptool.py" --chip esp32s3 merge_bin \
+            --flash_size 8MB --fill-flash-size 8MB \
+            -o "$prefix-full-${FIRMWARE_VERSION}.bin" \
+            0x0 "$build/bootloader.bin" \
+            0x8000 "$build/partitions.bin" \
+            0xe000 "$packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" \
+            0x10000 "$build/firmware.bin" \
+            0x5f0000 "$build/littlefs.bin"
+
+      - name: Package licenses and verify checksums
+        run: |
+          set -euo pipefail
+          test "$(stat -c %s "release-assets/PandaGarage-HW-2-full-${FIRMWARE_VERSION}.bin")" -eq $((0x800000))
+          python release_notices.py release-assets
+          (cd release-assets && sha256sum *.bin LGPL-SOURCES.zip *LICENSE.txt THIRD-PARTY-NOTICES.txt > SHA256SUMS.txt)
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          flags=(--draft)
+          if [[ "$FIRMWARE_VERSION" == *-* || "$FILESYSTEM_VERSION" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          if [[ "$FIRMWARE_VERSION" == 2.0.0 || "$FIRMWARE_VERSION" == 2.0.0-* ]]; then
+            flags+=(--notes-file RELEASE-2.0.md)
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$FIRMWARE_VERSION" release-assets/*.bin release-assets/*.txt release-assets/LGPL-SOURCES.zip \
+            "${flags[@]}" --title "$FIRMWARE_VERSION" --target "$GITHUB_SHA"
