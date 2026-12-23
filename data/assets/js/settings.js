@@ -3,7 +3,21 @@
 function restarting(message, redirect = true) {
     document.querySelectorAll("main button,main input,main select").forEach(node => node.disabled = true);
     notice((message ? t(message) + " " : "") + t("title-restarting"));
-    if (redirect) setTimeout(() => location.replace("/"), 8000);
+    if (redirect) waitForBoot(8000, () => notice(t("request-failed"), true));
+}
+
+function waitForBoot(delay, onTimeout) {
+    // The device may still be validating an update or acquiring an address.
+    const deadline = Date.now() + 90000;
+    async function check() {
+        try {
+            const info = await getData("info", 2500);
+            if (info.version_fw) return location.replace("/");
+        } catch { /* Offline during reset. */ }
+        if (Date.now() < deadline) setTimeout(check, 1500);
+        else onTimeout();
+    }
+    setTimeout(check, delay);
 }
 
 function onHold(button, complete) {
@@ -122,44 +136,153 @@ function setupForm(form, data) {
 
 function setupOta() {
     const forms = [...document.forms];
-    const progress = $("progress");
-    const bar = progress.querySelector("progress");
+    const dialog = $("update-dialog"), close = $("update-close"), message = $("update-message");
+    const uploadBar = $("upload-progress"), installBar = $("install-progress");
+    const status = $("install-status");
+    const github = $("github-update"), githubStatus = $("github-update-status"), githubInstall = $("github-install");
+    let offer;
+
+    function startDialog(fromGithub) {
+        forms.forEach(form => [...form.elements].forEach(field => field.disabled = true));
+        githubInstall.disabled = true;
+        notice();
+        close.hidden = true;
+        $("upload-label").hidden = uploadBar.hidden = fromGithub;
+        $("update-title").textContent = t(fromGithub ? "ota-github" : "ota-fw");
+        uploadBar.value = installBar.value = 0;
+        $("upload-percent").textContent = "0%";
+        status.textContent = t(fromGithub ? "ota-writing" : "ota-waiting");
+        message.className = "";
+        message.textContent = t("text-ota-update");
+        dialog.showModal();
+    }
+
+    async function githubState(result, pending, timeout) {
+        const deadline = Date.now() + timeout;
+        while (pending.includes(result.state) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 750));
+            result = await getData("ota/github");
+        }
+        return result;
+    }
+
+    async function checkGithub() {
+        githubInstall.disabled = true;
+        offer = undefined;
+        try {
+            const initial = await getData("ota/github");
+            github.hidden = false;
+            githubStatus.textContent = t("ota-github-checking");
+            const result = await githubState(initial, ["idle", "checking", "awaiting_clock"], 40000);
+            if ((result.state === "available" || result.state === "install_failed") && result.tag) {
+                offer = result;
+                githubStatus.textContent = result.tag;
+                githubInstall.textContent = t(result.reinstall ? "ota-github-reinstall" : "btn-update");
+                githubInstall.disabled = false;
+            } else {
+                githubStatus.textContent = t(result.state === "current" || result.state === "no_release" ||
+                    result.state === "no_asset" ? "ota-github-unavailable" : "ota-github-check-failed");
+            }
+        } catch (error) {
+            if (error.status !== 404) githubStatus.textContent = t("ota-github-check-failed");
+        }
+    }
+
+    githubInstall.onclick = async () => {
+        if (!offer || githubInstall.disabled || dialog.open) return;
+        startDialog(true);
+        installBar.removeAttribute("value");
+        try {
+            const initial = JSON.parse(await api("ota/github", offer.tag, "POST"));
+            const result = await githubState(initial, ["installing"], 150000);
+            if (result.state === "install_failed") return showError(t("title-ota-failed"));
+            if (result.state !== "staged") return showError(t("ota-disconnected"));
+            installed();
+        } catch (error) {
+            showError(t(error.status === 423 ? "reset-pending" :
+                error.status ? "title-ota-failed" : "ota-disconnected"));
+            void checkGithub();
+        }
+    };
+    dialog.oncancel = event => { if (close.hidden) event.preventDefault(); };
+    close.onclick = () => dialog.close();
+
+    function sent(percent) {
+        uploadBar.value = percent;
+        $("upload-percent").textContent = percent + "%";
+        if (!installBar.value) {
+            installBar.removeAttribute("value");
+            status.textContent = t(percent === 100 ? "ota-verifying" : "ota-writing");
+        }
+        if (percent === 100) message.textContent = t("ota-finishing");
+    }
+
+    function showError(text) {
+        message.className = "error";
+        message.textContent = text;
+        close.hidden = false;
+        close.focus();
+        githubInstall.disabled = !offer;
+        for (const form of forms) {
+            form.elements.file.disabled = false;
+            form.elements.file.onchange();
+        }
+    }
+
+    function installed() {
+        sent(100);
+        installBar.value = 100;
+        status.textContent = t("ota-done");
+        let seconds = 5;
+        const countdown = () => {
+            message.textContent = t("title-ota-complete") + " " + t("title-restarting");
+            if (seconds > 0) {
+                message.textContent += " (" + seconds-- + " s)";
+                setTimeout(countdown, 1000);
+            } else {
+                waitForBoot(0, () => showError(t("ota-unreachable")));
+            }
+        };
+        countdown();
+    }
+
     for (const form of forms) {
         const file = form.elements.file;
         const button = form.querySelector("button");
         file.onchange = () => {
             const selected = file.files[0];
-            button.disabled = !selected?.size || !/\.bin$/i.test(selected.name);
+            button.disabled = !selected?.size || selected.size > 0x370000 || !/\.bin$/i.test(selected.name);
             notice(button.disabled && selected ? t("invalid-file") : "", true);
         };
         form.onsubmit = async event => {
             event.preventDefault();
-            if (button.disabled) return;
+            if (button.disabled || dialog.open) return;
             const body = new FormData(form);
-            forms.forEach(f => [...f.elements].forEach(field => field.disabled = true));
-            notice();
-            bar.removeAttribute("value");
-            progress.hidden = false;
-            const events = window.EventSource && new EventSource("/api/events");
-            events?.addEventListener("ota-progress", e => {
-                if (Number.isFinite(+e.data)) bar.value = +e.data;
-            });
+            startDialog(false);
+            let events;
             try {
-                // The event stream is shared. Only this upload's HTTP response confirms success.
-                await api("ota/" + form.dataset.type, body, "POST", 150000);
-                restarting("title-ota-complete");
-            } catch {
-                forms.forEach(f => {
-                    f.elements.file.disabled = false;
-                    f.elements.file.onchange();
+                // The stream is shared. Only this upload's HTTP response confirms success.
+                if (window.EventSource) events = new EventSource("/api/events");
+                events?.addEventListener("ota-progress", event => {
+                    const percent = Number(event.data);
+                    if (percent > installBar.value && percent < 100) {
+                        installBar.value = percent;
+                        status.textContent = percent + "%";
+                    }
                 });
-                notice(t("title-ota-failed"), true);
+                await api("ota/fw", body, "POST", 150000, sent);
+                installed();
+            } catch (error) {
+                installBar.value = 0;
+                status.textContent = t("ota-incomplete");
+                showError(t(error.status === 423 ? "reset-pending" :
+                    error.status ? "title-ota-failed" : "ota-disconnected"));
             } finally {
                 events?.close();
-                progress.hidden = true;
             }
         };
     }
+    void checkGithub();
 }
 
 ready.then(async ok => {

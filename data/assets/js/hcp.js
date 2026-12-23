@@ -8,9 +8,10 @@ async function deviceInfo() {
         const uptime = Math.floor(minutes / 1440) + " d " + Math.floor(minutes / 60) % 24 + " h " + minutes % 60 + " min";
         const date = data.time ? new Date(data.time * 1000).toLocaleString(language) : null;
         const groups = [
-            {"device-name":data.name || data.hostname, "wifi-strength":data.rssi + " dBm", ip:data.ip, mac:data.mac,
+            {"device-name":data.name || data.hostname, hostname:data.mdnsHostname || data.hostname || null,
+             "wifi-strength":data.rssi + " dBm", ip:data.ip, mac:data.mac,
              uptime, "local-time":date, "restart-reason":data.restartReason},
-            {"version-fw":data.version_fw, "version-fs":data.version_fs, "version-hw":data.version_hw, serial:data.sn}
+            {"version-fw":data.version_fw, "version-hw":data.version_hw, serial:data.sn}
         ];
         for (const fields of groups) {
             const list = document.createElement("dl");
@@ -70,7 +71,7 @@ ready.then(ok => {
     const overview = add(root, "div", "grid");
     overview.hidden = true;
     const grid = add(root, "div", "hcp-expert-only grid");
-    const ages = ["lastByteMs", "lastFrameMs", "lastStatusMs", "lastPollMs", "lastScanMs", "lastRecoveryMs"];
+    const ages = ["lastByteMs", "lastFrameMs", "lastStatusMs", "lastObservedPollMs", "lastPollMs", "lastReplyMs", "lastScanMs", "lastRecoveryMs"];
     const counters = ["crcErrors", "uartErrors", "malformedFrames", "recoveries", "expiredCommands", "rejectedCommands"];
     const values = {};
     const product = ["driveModel", "driveArticleNumber", "driveRevision"];
@@ -408,7 +409,7 @@ ready.then(ok => {
         loading = true;
         try {
             const data = await getData("hcp", 4000);
-            if (!["ok", "no_rx", "no_frame", "no_status", "no_poll"].includes(data.state)) throw Error();
+            if (!["ok", "no_rx", "no_frame", "no_status", "no_poll", "no_reply", "late_poll"].includes(data.state)) throw Error();
             badge.className = badgeStyle + (data.ready ? "online" : "warning");
             badge.classList.toggle("hcp-expert-only", Boolean(data.profile && data.ready));
             badge.textContent = t(data.state);

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PandaGarage</title>
+  <link rel="icon" href="/assets/img/icon.svg">
+  <link rel="stylesheet" href="/assets/css/ui.css">
+  <script src="/assets/js/app.js"></script>
+  <script defer src="/assets/js/backup.js"></script>
+</head>
+<body class="loading" data-page="backup">
+<main class="wrap narrow">
+<a class="back" id="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
+<h1 i18n="backup-title"></h1>
+<div class="stack" id="tools">
+  <section class="panel stack">
+    <p i18n="backup-info"></p>
+    <label class="field" id="login-field"><span i18n="backup-admin"></span><span class="secret"><input type="password" id="admin" required autocomplete="current-password"></span></label>
+    <small i18n="backup-http"></small>
+  </section>
+  <form class="panel stack" id="export">
+    <h2 i18n="backup-create"></h2>
+    <label class="switch"><span i18n="backup-protect"></span><input type="checkbox" role="switch" id="encrypt" checked></label>
+    <div class="grid" id="protection">
+      <label class="field"><span i18n="backup-password"></span><span class="secret"><input type="password" id="password" minlength="8" required autocomplete="new-password"></span></label>
+      <label class="field"><span i18n="backup-repeat"></span><span class="secret"><input type="password" id="repeat" minlength="8" required autocomplete="new-password"></span></label>
+    </div>
+    <aside id="plaintext" role="alert" hidden i18n="backup-plain"></aside>
+    <button class="primary" data-icon="update"><span i18n="backup-download"></span></button>
+  </form>
+  <form class="panel stack" id="import">
+    <h2 i18n="backup-restore"></h2>
+    <label class="field"><span i18n="backup-file"></span><input type="file" id="file" accept=".json,application/json" required></label>
+    <label class="field" id="unlock-field" hidden><span i18n="backup-password"></span><span class="secret"><input type="password" id="unlock" autocomplete="off"></span></label>
+    <button id="review" disabled i18n="backup-review"></button>
+    <section class="stack" id="preview" hidden>
+      <dl class="facts">
+        <div><dt i18n="input-device-name"></dt><dd id="device-name"></dd></div>
+        <div><dt i18n="backup-created"></dt><dd id="created"></dd></div>
+        <div><dt i18n="text-version-fw"></dt><dd id="firmware"></dd></div>
+        <div><dt i18n="text-version-hw"></dt><dd id="hardware"></dd></div>
+      </dl>
+      <div id="groups">
+        <label class="switch"><span i18n="backup-device"></span><input type="checkbox" value="device" checked></label>
+        <label class="switch"><span i18n="nav-settings-wifi"></span><input type="checkbox" value="wifi" checked></label>
+        <label class="switch"><span i18n="nav-settings-ha"></span><input type="checkbox" value="ha" checked></label>
+        <label class="switch"><span i18n="title-sensors"></span><input type="checkbox" value="sensors" checked></label>
+        <label class="switch"><span i18n="hcp-drive"></span><input type="checkbox" value="drive" checked></label>
+        <label class="switch"><span i18n="nav-settings-security"></span><input type="checkbox" value="security" checked></label>
+      </div>
+      <button type="button" class="primary" id="apply" i18n="backup-restore"></button>
+    </section>
+  </form>
+</div>
+<p id="working" role="status" hidden i18n="backup-working"></p>
+</main>
+</body>
+</html>

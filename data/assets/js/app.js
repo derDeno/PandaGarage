@@ -1,9 +1,12 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const page = document.body.dataset.page;
+let page;
 const languages = {de:"Deutsch", en:"English", es:"Español", fr:"Français", it:"Italiano", nl:"Nederlands"};
 const paths = {
+    system:"M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 2a10 10 0 0 1 0 20Z",
+    light:"M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+    dark:"M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z",
     dashboard:"M3 10 12 3l9 7v11H3z M7 21V11h10v10 M7 14h10 M7 17h10",
     info:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 16v-5h-1M12 7.5v.1",
     logs:"M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8M8 12h8M8 16h4",
@@ -22,6 +25,7 @@ const paths = {
     wifi:"M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20v-.2",
     security:"M12 2 3 6q0 12 9 16 9-4 9-16zM8 12l3 3 5-6",
     ha:"M3 10 12 3l9 7v11H3zM12 21v-9m0 5-4-4m4 4 4-4",
+    backup:"M4 3h12l4 4v14H4z M8 3v6h8V3M8 21v-8h8v8",
     update:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
     restart:"M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6",
     logout:"M10 3H4v18h6M9 12h12l-5-5m5 5-5 5",
@@ -45,13 +49,43 @@ const storage = {
     set(key, value) { try { localStorage.setItem(key, value); } catch {} },
     clearAuth() { try { localStorage.removeItem("token"); localStorage.removeItem("lastAuthCheck"); } catch {} }
 };
+
+// Apply the saved appearance before the first paint, even on a slow connection.
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function setTheme(value) {
+    const mode = value === "light" || value === "dark" ? value : "system";
+    document.documentElement.dataset.theme = mode === "system" ? (systemDark.matches ? "dark" : "light") : mode;
+    if ($("theme")) {
+        $("theme").value = mode;
+        $("theme-icon").replaceChildren(icon(mode));
+    }
+}
+setTheme(storage.get("theme"));
+systemDark.addEventListener("change", () => setTheme($("theme")?.value || storage.get("theme")));
+window.addEventListener("storage", event => {
+    if (event.key === "theme" || event.key === null) setTheme(storage.get("theme"));
+});
+
 let strings = {};
 const t = key => strings[key] ?? key;
 function translate() {
     document.querySelectorAll("[i18n]").forEach(node => node.textContent = t(node.getAttribute("i18n")));
     document.querySelectorAll("[data-label]").forEach(node => node.setAttribute("aria-label", t(node.dataset.label)));
+    $("theme").title = t("theme");
     const title = document.querySelector("h1");
     if (title) document.title = title.textContent + " – PandaGarage";
+}
+
+function checkResponse(url, status, pending) {
+    if ((status === 423 || pending === "1") && !$("reset-warning")) {
+        const warning = document.createElement("aside");
+        warning.id = "reset-warning";
+        warning.setAttribute("role", "alert");
+        warning.setAttribute("i18n", "reset-pending");
+        warning.textContent = t("reset-pending");
+        document.querySelector("main")?.prepend(warning);
+    }
+    if (status < 200 || status >= 300) throw Object.assign(Error(url), {status});
 }
 
 async function request(url, options = {}, timeout = 7000) {
@@ -59,24 +93,44 @@ async function request(url, options = {}, timeout = 7000) {
     const timer = setTimeout(() => abort.abort(), timeout);
     try {
         const response = await fetch(url, {...options, signal:abort.signal});
-        if (!response.ok) throw Object.assign(Error(url), {status:response.status});
+        checkResponse(url, response.status, response.headers.get("X-Reset-Pending"));
         return await response.text();
     } finally {
         clearTimeout(timer);
     }
 }
 
+// XHR reports bytes sent by the browser. Keep the multipart boundary browser-generated.
+async function upload(url, body, headers, timeout, progress) {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.timeout = timeout;
+    xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total) progress(Math.floor(100 * event.loaded / event.total));
+    };
+    xhr.upload.onload = () => progress(100);
+    await new Promise((resolve, reject) => {
+        xhr.onload = resolve;
+        xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(Error(url));
+        xhr.send(body);
+    });
+    checkResponse(url, xhr.status, xhr.getResponseHeader("X-Reset-Pending"));
+    return xhr.responseText;
+}
+
 function loginRequired() {
     storage.clearAuth();
     location.replace("/auth?r=" + encodeURIComponent(location.pathname + location.hash));
 }
-async function api(path, body, method = body === undefined ? "GET" : "POST", timeout) {
+async function api(path, body, method = body === undefined ? "GET" : "POST", timeout, onUpload) {
     const headers = {};
     const token = storage.get("token");
     if (token && page !== "auth" && page !== "captive") headers.Authorization = token;
     if (path === "control") headers["X-Access-Source"] = "webui";
-    if (body && !(body instanceof FormData)) body = new URLSearchParams(body);
+    if (body && typeof body !== "string" && !(body instanceof FormData)) body = new URLSearchParams(body);
     try {
+        if (onUpload) return await upload("/api/" + path, body, headers, timeout, onUpload);
         return await request("/api/" + path, {method, headers, body, cache:"no-store"}, timeout);
     } catch (error) {
         if (error.status === 403 && page !== "auth") loginRequired();
@@ -103,6 +157,7 @@ function notice(message = "", error = false) {
     box.textContent = message;
 }
 function failed(error) {
+    if (error.status === 423) return notice(t("reset-pending"), true);
     notice(t(error.status === 503 ? "busy" : "request-failed"), true);
 }
 function confirmAction(label, question = label + "?", warning = "") {
@@ -144,8 +199,26 @@ async function action(button, handler) {
 
 function header() {
     const bar = document.createElement("header");
-    bar.innerHTML = '<div class="wrap"><a class="brand" href="/"><img src="/assets/img/icon.svg" width="36" height="33" alt="">PandaGarage</a><label class="locale" data-icon="globe"><span id="locale"></span><select id="language" data-label="input-device-language"></select></label></div>';
+    bar.innerHTML = `<div class="wrap">
+        <a class="brand" href="/"><img src="/assets/img/icon.svg" width="36" height="33" alt="">PandaGarage</a>
+        <div class="preferences">
+            <label class="theme">
+                <span id="theme-icon"></span>
+                <select id="theme" data-label="theme">
+                    <option value="system" i18n="theme-system"></option>
+                    <option value="light" i18n="theme-light"></option>
+                    <option value="dark" i18n="theme-dark"></option>
+                </select>
+            </label>
+            <label class="locale" data-icon="globe"><span id="locale"></span><select id="language" data-label="input-device-language"></select></label>
+        </div>
+    </div>`;
     document.body.prepend(bar);
+    setTheme(storage.get("theme"));
+    $("theme").onchange = event => {
+        setTheme(event.target.value);
+        storage.set("theme", event.target.value);
+    };
     if (!["auth", "captive", "404"].includes(page)) {
         const nav = document.createElement("nav");
         for (const name of ["dashboard", "info", "logs", "settings"]) {
@@ -159,7 +232,7 @@ function header() {
             }
             nav.append(link);
         }
-        $("language").parentElement.before(nav);
+        bar.querySelector(".preferences").before(nav);
     }
     for (const select of document.querySelectorAll("#language,select[name=lang]")) {
         for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code));
@@ -201,6 +274,7 @@ function header() {
 }
 
 async function start() {
+    page = location.pathname === "/captive/restore" ? "captive" : document.body.dataset.page;
     header();
     const code = storage.get("lang") || navigator.language.split("-")[0];
     const translation = loadLanguage(Object.keys(languages).includes(code) ? code : "en").catch(() => loadLanguage("en"));
@@ -245,4 +319,6 @@ async function start() {
     }
 }
 
-const ready = start();
+const ready = new Promise(resolve => {
+    document.addEventListener("DOMContentLoaded", () => resolve(start()), {once:true});
+});

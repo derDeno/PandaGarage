@@ -25,6 +25,14 @@ struct DoorState {
     const char *translatedState = "not connected";
     const char *coverState = "not connected";
     bool changed = false;
+    bool commandReady = false;
+    bool stopReady = false;
+    bool latePoll = false;
+    HcpHint hint = HcpHint::Unknown;
+
+    bool moving() const {
+        return state == OPENING || state == CLOSING || state == MOVE_HALF || state == MOVE_VENTING;
+    }
 };
 
 struct Statistics {

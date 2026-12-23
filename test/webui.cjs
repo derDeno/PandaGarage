@@ -14,8 +14,9 @@ const device = {name:"Garage", lang:"de", sensorUpdateInterval:10000, tempUnit:0
     buzzerSet:true, buzzerTune:1};
 const fixtures = {
     auth:{token:"fixture"}, status:{door, sensor},
-    info:{name:"PandaGarage", rssi:-65, ip:"192.168.1.30", mac:"12:34:56:78:9A:BC",
-        uptime:1234567, time:1797378900, restartReason:"Power on", version_fw:"1.0.0", version_fs:"1.0.0",
+    info:{name:"PandaGarage", hostname:"garage-wifi", mdnsHostname:"garage-2.local",
+        rssi:-65, ip:"192.168.1.30", mac:"12:34:56:78:9A:BC",
+        uptime:1234567, time:1797378900, restartReason:"Power on", version_fw:"2.0.0",
         version_hw:"2", sn:"PG12345678"},
     hcp:{state:"ok", ready:true, statusFresh:true, profile:"legacy", address:2, driveModel:"SupraMatic",
         driveSerial:"1234567B6", driveFirmware:"1.2", driveArticleNumber:"123456", driveRevision:"2",
@@ -26,14 +27,22 @@ const fixtures = {
     "settings/device":device, "settings/ha":{activate:true, ip:"127.0.0.1", port:1883, user:"mqtt", pwd:"test"},
     "settings/security":{useAuth:true}, "log/debug":'2026-12-16 00:01;2;BOOT;"hello; <b>test</b>"',
     "log/access":"[2026-12-16] - [webui] - Door opened", diagnose:{status:"ok"},
-    "setup/1":{name:"PandaGarage"}, "setup/3":{ip:"192.168.1.30",pwd:"example"}
+    "setup/1":{allowRestore:true,name:"PandaGarage"}, "setup/3":{ip:"192.168.1.30",pwd:"example"}
 };
-let stream, last, failure;
+const snapshot = fixtures["backup/export"] = {schema:1, hardware:"HW-2", firmware:"2.0.0", settings:{
+    device:{name:"Garage",lang:"de"}, wifi:{ssid:"Gäste",pwd:"wifi-fixture"},
+    ha:fixtures["settings/ha"], sensors:{thresholdTemp:0.5}, drive:{hcpPause:true},
+    security:{adminPwd:"a".repeat(64),useAuth:true}
+}};
+fixtures["backup/preview"] = {status:"valid"};
+fixtures["backup/restore"] = {status:"trial"};
+let stream, last, failure, holdUpload, githubState, githubPost;
+const backupRequests = [];
 const send = (res, type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify(data) + "\n\n");
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost").pathname;
     if (!url.startsWith("/api/")) {
-        const name = url === "/" || url === "/settings" ? url + "/index.html" : url.includes(".") ? url : url + ".html";
+        const name = url === "/captive/restore" ? "/settings/backup.html" : url === "/" || url === "/settings" ? url + "/index.html" : url.includes(".") ? url : url + ".html";
         const file = path.join(root, name);
         if (!file.startsWith(root + path.sep)) return res.writeHead(404).end();
         const types = {js:"text/javascript", css:"text/css", html:"text/html", svg:"image/svg+xml", json:"application/json"};
@@ -45,6 +54,16 @@ const server = http.createServer(async (req, res) => {
     }
     const key = url.slice(5);
     if (failure === key) return res.writeHead(key === "auth" ? 403 : 503).end();
+    if (key === "ota/github") {
+        if (!githubState) return res.writeHead(404).end();
+        if (req.method === "POST") {
+            let tag = "";
+            for await (const chunk of req) tag += chunk;
+            githubPost = {tag, authorization:req.headers.authorization};
+            githubState = {state:"installing"};
+        }
+        return res.end(JSON.stringify(githubState));
+    }
     if (["events","network-test","network-scan"].includes(key)) {
         res.writeHead(200, {"Content-Type":"text/event-stream"});
         if (key === "events") {
@@ -60,7 +79,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET") {
         let body = "";
         for await (const chunk of req) body += chunk;
+        if (key.startsWith("backup/")) backupRequests.push({key, body:JSON.parse(body), headers:req.headers});
         last = {key, body:new URLSearchParams(body), headers:req.headers};
+        if (key.startsWith("ota/") && holdUpload) return holdUpload(res, body);
     }
     const data = fixtures[key] ?? {status:"ok"};
     res.end(typeof data === "string" ? data : JSON.stringify(data));
@@ -87,7 +108,7 @@ async function test() {
         async function shot(name) {
             if (!process.env.PG_SHOTS) return;
             await page.evaluate(() => Promise.allSettled(document.getAnimations()
-                .filter(animation => animation.transitionProperty === "opacity")
+                .filter(animation => animation instanceof CSSTransition)
                 .map(animation => animation.finished)));
             await page.screenshot({path:path.join(process.env.PG_SHOTS, name + ".png"),fullPage:true});
         }
@@ -112,9 +133,26 @@ async function test() {
         await page.emulateMedia({reducedMotion:"no-preference"});
         await open("/");
         await page.waitForSelector("#btn-door-up:enabled");
+        const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+        assert.equal(await page.inputValue("#theme"), "system");
+        await page.emulateMedia({colorScheme:"dark"});
+        await page.waitForSelector('html[data-theme="dark"]');
+        assert.equal(await scheme(), "dark");
+        await shot("desktop-dark");
+        await page.selectOption("#theme", "light");
+        assert.equal(await scheme(), "light");
         await shot("desktop");
         await page.setViewportSize({width:390,height:844});
         await shot("mobile");
+        await page.selectOption("#theme", "dark");
+        await page.emulateMedia({colorScheme:"light"});
+        await shot("mobile-dark");
+        await open("/");
+        await page.waitForSelector("#btn-door-up:enabled");
+        assert.equal(await page.inputValue("#theme"), "dark");
+        assert.equal(await scheme(), "dark");
+        await page.selectOption("#theme", "system");
+        assert.equal(await scheme(), "light");
         assert.ok(await page.evaluate(() => document.getElementById("sensor-row").getBoundingClientRect().bottom <=
             document.querySelector("nav").getBoundingClientRect().top));
         for (const action of ["open","close","half","vent","stop","light"]) {
@@ -138,7 +176,26 @@ async function test() {
         send(stream,"door",{sensor:{humidity:50}});
         await page.waitForSelector("#ext-range");
         assert.equal(await page.locator("#external .metric").count(),2);
+        send(stream,"door",{door:{...door, commandReady:false, position_current:37}});
+        await page.waitForSelector("#btn-door-up:disabled");
+        assert.equal(await page.textContent("#door-position-val"),"37 %");
+        assert.equal(await page.isDisabled("#switch-light"),true);
+        assert.equal(await page.isDisabled("#btn-door-stop"),true);
+        send(stream,"door",{door:{...door, state:"opening", commandReady:false, stopReady:true}});
+        await page.waitForSelector("#btn-door-stop:enabled");
+        assert.equal(await page.textContent("#connection"),"Keine Antwort gesendet");
+        assert.equal(await page.isDisabled("#btn-door-up"),true);
+        assert.equal(await page.isDisabled("#btn-door-down"),true);
+        assert.equal(await page.isDisabled("#switch-light"),true);
+        const stopped = page.waitForResponse(r => r.url().endsWith("/api/control"));
+        await page.click("#btn-door-stop");
+        await stopped;
+        assert.equal(last.body.get("action"), "stop");
+        send(stream,"door",{door:{...door, commandReady:false, stopReady:false, latePoll:true}});
+        await page.locator("#connection").filter({hasText:"Abfragen zu spät"}).waitFor();
+        assert.equal(await page.isDisabled("#btn-door-stop"),true);
         send(stream,"door",{door:{statusFresh:false,state:"not connected"}});
+        await page.waitForSelector("#btn-door-stop:disabled");
         await page.waitForSelector("#btn-door-up:disabled");
         assert.equal(await page.isHidden("#drive-hint"),true);
         send(stream,"door",{door});
@@ -157,11 +214,31 @@ async function test() {
         await page.selectOption("#language","de");
         await page.waitForSelector("html[lang=de]");
         await open("/info#hcp-faults");
+        const hostname = page.locator("#info dl > div").filter({hasText:/^Hostname/}).locator("dd");
+        assert.equal(await hostname.textContent(), "garage-2.local");
+        assert.equal(await page.locator("#info dd").first().textContent(), "PandaGarage");
         await page.waitForSelector("#hcp-faults[open]");
-        await shot("info");
+        if (process.env.PG_SHOTS) {
+            const viewport = page.viewportSize();
+            await page.setViewportSize({...viewport, height:await page.evaluate(() => document.documentElement.scrollHeight)});
+            await shot("info");
+            await page.setViewportSize(viewport);
+        }
         await page.check("#hcp-expert-mode");
         await page.waitForSelector("#hcp-read-statistics:visible");
         assert.ok(await page.locator("tr").filter({hasText:"3010SN"}).count());
+        fixtures.hcp.state = "no_reply";
+        fixtures.hcp.ready = false;
+        delete fixtures.info.mdnsHostname;
+        await open("/info");
+        assert.equal(await hostname.textContent(), "garage-wifi");
+        fixtures.info.mdnsHostname = "garage-2.local";
+        await page.locator("#hcp-diagnostics [role=status]").filter({hasText:"Keine Antwort gesendet"}).waitFor();
+        fixtures.hcp.state = "late_poll";
+        await open("/info");
+        await page.locator("#hcp-diagnostics [role=status]").filter({hasText:"Abfragen zu spät"}).waitFor();
+        fixtures.hcp.state = "ok";
+        fixtures.hcp.ready = true;
         await open("/logs");
         assert.deepEqual(await page.locator("section").evaluateAll(nodes => nodes.map(n => n.id)), ["debug", "access"]);
         assert.match(await page.textContent("#debug"), /<b>test<\/b>/);
@@ -232,6 +309,17 @@ async function test() {
         await page.waitForSelector("#notice:visible");
         assert.equal(last.body.get("hcpAddress"),"42");
         assert.equal(last.body.get("hcpExpert"),"false");
+        await open("/settings/device");
+        await page.route("**/api/settings/device", route => route.fulfill({status:423}), {times:1});
+        await page.click("#btn-save");
+        await page.locator("#reset-warning").filter({hasText:"Werkseinstellungen"}).waitFor();
+        assert.equal(await page.isEnabled("#btn-save"), true);
+        await page.route("**/api/status", route => route.fulfill({
+            json:fixtures.status, headers:{"X-Reset-Pending":"1"}
+        }), {times:1});
+        await open("/");
+        await page.waitForSelector("#reset-warning");
+        await page.waitForSelector("#btn-door-stop:enabled");
         await open("/captive");
         await page.click("#start");
         await page.click("#next");
@@ -240,16 +328,172 @@ async function test() {
         assert.equal(await page.inputValue("[name=ssid]"),"WLAN <b>1</b>");
         await page.click("#connect");
         await page.waitForSelector("#finish");
+        await page.evaluate(() => localStorage.setItem("token", "fixture"));
         await open("/settings/update");
-        await page.locator("input[type=file]").first().setInputFiles({name:"test.bin",mimeType:"application/octet-stream",buffer:Buffer.from("test")});
-        await page.click("form button:enabled");
-        await page.waitForSelector("#notice:visible");
-        assert.equal(last.key,"ota/fw");
+        assert.equal(await page.locator("input[type=file]").count(), 1);
+        assert.equal(await page.locator('[i18n="input-ota-firmware"]').innerText(), "Firmware (.bin)");
+        await shot("update");
+        const dialog = page.locator("#update-dialog");
+        const image = {name:"test.bin",mimeType:"application/octet-stream",buffer:Buffer.from("test")};
+        async function beginUpload(kind) {
+            const form = page.locator('form[data-type="' + kind + '"]');
+            await form.locator("input").setInputFiles(image);
+            const pending = new Promise(resolve => { holdUpload = (res, body) => resolve({res, body}); });
+            await form.locator("button").click();
+            await page.waitForSelector('#upload-progress[value="100"]');
+            const {res, body} = await pending;
+            holdUpload = undefined;
+            assert.equal(last.key, "ota/" + kind);
+            assert.equal(last.headers.authorization, "fixture");
+            assert.match(last.headers["content-type"], /^multipart\/form-data; boundary=/);
+            assert.match(body, /name="file"; filename="test.bin"/);
+            assert.equal(await page.textContent("#upload-percent"), "100%");
+            assert.equal(await page.locator("form :enabled").count(), 0);
+            assert.equal(await page.locator("#install-progress").getAttribute("value"), null);
+            await page.keyboard.press("Escape");
+            assert.ok(await dialog.isVisible());
+            return res;
+        }
+        const connected = page.waitForResponse(r => r.url().endsWith("/api/events"));
+        const rejected = await beginUpload("fw");
+        await connected;
+        send(stream, "ota-progress", 65);
+        send(stream, "ota-progress", 100);
+        await page.waitForSelector('#install-progress[value="65"]');
+        assert.equal(await page.textContent("#install-status"), "65%");
+        const dialogColors = () => page.evaluate(() => {
+            const dialog = getComputedStyle(document.getElementById("update-dialog"));
+            const panel = getComputedStyle(document.querySelector("form.panel"));
+            return [dialog.backgroundColor, panel.backgroundColor, dialog.color, panel.color];
+        });
+        const light = await dialogColors();
+        assert.equal(light[0], light[1]);
+        assert.equal(light[2], light[3]);
+        await shot("ota");
+        await page.emulateMedia({colorScheme:"dark"});
+        await page.waitForSelector('html[data-theme="dark"]');
+        const dark = await dialogColors();
+        assert.notEqual(dark[0], light[0]);
+        assert.equal(dark[0], dark[1]);
+        assert.equal(dark[2], dark[3]);
+        assert.equal(await page.textContent("#install-status"), "65%");
+        await shot("ota-dark");
+        rejected.writeHead(423, {"X-Reset-Pending":"1"}).end();
+        await page.waitForSelector("#update-close:visible");
+        assert.ok(await page.locator("#update-message.error").isVisible());
+        assert.ok(await page.locator("#reset-warning").isVisible());
+        assert.equal(await page.locator("#install-progress").getAttribute("value"), "0");
+        await page.click("#update-close");
+        assert.ok(await page.locator("form[data-type=fw] button").isEnabled());
+        await page.evaluate(() => { window.EventSource = undefined; });
+        const accepted = await beginUpload("fw");
+        accepted.end(JSON.stringify({status:"restarting"}));
+        await page.waitForSelector('#install-progress[value="100"]');
+        assert.ok(await page.locator("#update-close").isHidden());
+        assert.match(await page.textContent("#update-message"), /\(\d s\)/);
+        await shot("ota-complete");
+
+        githubState = {state:"available", tag:"2.1.0", reinstall:false};
+        await open("/settings/update");
+        const firstGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
+        await page.click("#github-install");
+        await firstGithub;
+        await page.waitForSelector("#update-dialog:visible");
+        assert.ok(await page.locator("#upload-progress").isHidden());
+        assert.deepEqual(githubPost, {tag:"2.1.0", authorization:"fixture"});
+        githubState = {state:"install_failed", tag:"2.1.0"};
+        await page.waitForSelector("#update-close:visible");
+        assert.ok(await page.locator("#update-message.error").isVisible());
+        await page.click("#update-close");
+        githubPost = undefined;
+        const retryGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
+        await page.click("#github-install");
+        await retryGithub;
+        assert.deepEqual(githubPost, {tag:"2.1.0", authorization:"fixture"});
+        githubState = {state:"staged"};
+        await page.waitForSelector('#install-progress[value="100"]');
+        githubState = undefined;
+
+        await open("/settings/backup");
+        await shot("backup");
+        page.setDefaultTimeout(15000);
+        const passphrase = "example-test-ä";
+        assert.ok(await page.isChecked("#encrypt"));
+        await page.fill("#admin","example");
+        await page.fill("#password", passphrase);
+        await page.fill("#repeat", passphrase + "!");
+        await page.click("#export .primary");
+        await page.waitForSelector("#notice.error:visible");
+        assert.equal(backupRequests.length,0);
+        await page.fill("#repeat",passphrase);
+        async function downloadFile(plain) {
+            const wait = page.waitForEvent("download");
+            await page.click("#export .primary");
+            if (plain) await page.click("dialog [value=confirm]");
+            const download = await wait;
+            assert.match(download.suggestedFilename(), /^PandaGarage-Backup-Garage-.*\.json$/);
+            return fs.readFileSync(await download.path(),"utf8");
+        }
+        const encrypted = await downloadFile(false);
+        assert.ok(!encrypted.includes("wifi-fixture") && !encrypted.includes(passphrase));
+        assert.equal(backupRequests[0].headers.authorization,"fixture");
+        assert.deepEqual(backupRequests[0].body,{});
+        await page.fill("#admin","example");
+        await page.uncheck("#encrypt");
+        assert.ok(await page.isVisible("#plaintext"));
+        const plain = JSON.parse(await downloadFile(true));
+        assert.deepEqual(plain.data.settings, snapshot.settings);
+        assert.ok(await page.isChecked("#encrypt"));
+        const select = async data => {
+            await page.setInputFiles("#file",{name:"backup.json",mimeType:"application/json",buffer:Buffer.from(data)});
+        };
+        await page.fill("#admin","example");
+        await select(JSON.stringify({...plain,sha256:"invalid"}));
+        await page.click("#review");
+        await page.waitForSelector("#notice.error:visible");
+        assert.equal(backupRequests.length,2);
+        await select(encrypted);
+        await page.fill("#unlock","wrong-example");
+        await page.click("#review");
+        await page.waitForSelector("#notice.error:visible");
+        assert.equal(backupRequests.length,2);
+        await page.fill("#unlock",passphrase);
+        await page.click("#review");
+        await page.waitForSelector("#preview:visible");
+        assert.equal(await page.textContent("#device-name"),"Garage");
+        assert.deepEqual(backupRequests[2].body.data.settings, snapshot.settings);
+        assert.ok(!JSON.stringify(backupRequests).includes(passphrase));
+        assert.ok(!(await page.innerText("body")).includes("wifi-fixture"));
+        await shot("backup-preview");
+        await page.uncheck("#groups [value=wifi]");
+        await page.click("#apply");
+        await page.click("dialog [value=cancel]");
+        assert.equal(backupRequests.length,3);
+        await page.click("#apply");
+        await page.click("dialog [value=confirm]");
+        await page.waitForSelector('[i18n="backup-trial"]');
+        assert.deepEqual(backupRequests[3].body.groups,["device","ha","sensors","drive","security"]);
+        await open("/captive");
+        await page.click("#restore-link");
+        await page.waitForSelector("body:not(.loading)");
+        assert.ok(await page.isHidden("#export") && await page.isHidden("#login-field"));
+        await select(JSON.stringify(plain));
+        await page.click("#review");
+        await page.click("#apply");
+        await page.click("dialog [value=confirm]");
+        await page.waitForSelector('[i18n="backup-trial"]');
+        assert.equal(backupRequests[5].headers.authorization,undefined);
+        assert.equal(backupRequests[5].body.groups.length,6);
+        assert.deepEqual(backupRequests[5].body.data.settings,snapshot.settings);
+        page.setDefaultTimeout(4000);
+        await page.evaluate(() => localStorage.removeItem("token"));
         await page.setViewportSize({width:320,height:680});
         for (const lang of ["de","en","es","it","fr","nl"]) {
             await page.evaluate(lang => localStorage.setItem("lang",lang),lang);
-            for (const url of ["/","/auth","/404","/captive","/info","/logs","/settings","/settings/device","/settings/ha","/settings/security","/settings/wifi","/settings/update"]) {
+            for (const url of ["/","/auth","/404","/captive","/info","/logs","/settings","/settings/device","/settings/ha","/settings/security","/settings/wifi","/settings/update","/settings/backup","/captive/restore"]) {
                 await open(url);
+                assert.equal(await scheme(), "dark");
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
                 if (url === "/info") await page.check("#hcp-expert-mode");
                 const issues = await page.evaluate(() => [...document.querySelectorAll("body,main,button,nav a,.panel,[i18n]")].filter(el =>
                     el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0 ||
