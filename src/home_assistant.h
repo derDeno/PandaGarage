@@ -1,6 +1,7 @@
 #pragma once
 #include "policy.h"
 #include "release.h"
+#include <ArduinoJson.h>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -168,6 +169,33 @@ inline std::string discoveryTopic(const char *device, const Entity &entity) {
     return topic + "/config";
 }
 
+inline std::string firmwareDiscovery(const Entity &entity, const char *device, const std::string &base,
+                                     const pandacore::discovery::DeviceInfo &info) {
+    namespace discovery = pandacore::discovery;
+    const auto state = base + "/update/state";
+    const auto availability = base + "/status";
+    const auto uniqueId = std::string(device) + "_update";
+    discovery::Entity firmware{discovery::Domain::update, device, device, entity.id, entity.name,
+                              state.c_str(), availability.c_str()};
+    firmware.unique_id = uniqueId.c_str();
+    firmware.device = info;
+    discovery::Publication config;
+    if (!discovery::make(firmware, config)) {
+        // Older settings allow spaces and other characters in the device name.
+        firmware.device_id = "pandagarage";
+        if (!discovery::make(firmware, config)) return {};
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, config.json)) return {};
+    doc["device"]["identifiers"][0] = device;
+    doc["title"] = std::string(device) + " Firmware";
+    doc["release_url"] = release::url;
+    doc["icon"] = "mdi:cloud-download";
+    std::string payload;
+    if (doc.overflowed() || !serializeJson(doc, payload)) return {};
+    return payload;
+}
+
 inline void describe(JsonDocument &doc, const Entity &entity, const char *device, const std::string &base) {
     const std::string_view id = entity.id, type = entity.type;
     const auto path = base + "/" + entity.id;
@@ -197,11 +225,6 @@ inline void describe(JsonDocument &doc, const Entity &entity, const char *device
         doc["payload_open"] = "open";
         doc["payload_close"] = "close";
         doc["payload_stop"] = "stop";
-    } else if (id == "update") {
-        doc["title"] = std::string(device) + " Firmware";
-        doc["release_url"] = release::url;
-        doc["icon"] = "mdi:cloud-download";
-        doc["ent_cat"] = "config";
     } else if (id == "restart") {
         doc["ent_cat"] = "config";
     } else if (id == "latest_log") {
