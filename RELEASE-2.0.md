@@ -9,14 +9,21 @@ This lets us share the features with DIY builders while protecting the
 work behind the protocol implementation. Compatible DIY hardware gets
 the same Core features offline, without registration or activation.
 
-### Updating from 1.x
+### Installing on HW-2
 
-- **HW-2 only.** HW-1 stays on its legacy firmware. A version marked
-  **Pre-release** is for testing.
-- In **Settings → Update**, install this release's **filesystem** first.
-  After the restart, install its **firmware**. Check both versions under
-  **Info → Device Info**. The **full** image overwrites settings and is
-  for a fresh installation only.
+PandaGarage 2.0 uses ESP-IDF and embeds the WebUI in the firmware.
+HW-1 stays on its legacy firmware. Choose **one** image for HW-2.
+
+- **New board or previous layout, including 1.x.** Save your settings and
+  disconnect RJ12. A full USB installation with
+  `PandaGarage-HW-2-full-2.0.0.bin` at offset `0x0` replaces the partition
+  table and erases settings, credentials and logs. Configure the board again.
+- **Already on the embedded layout.** Use **Settings → Update → Firmware (.bin)**
+  to upload `PandaGarage-HW-2-firmware-2.0.0.bin` once. The WebUI updates
+  with the application. Check the firmware version under **Info**.
+
+### For developers
+
 - Custom diagnostics clients should read `actuatorHint` and
   `identity.events[].kind` (`serial` or `firmware`). Raw flags and
   numeric transfer details are no longer returned.
@@ -29,9 +36,8 @@ the same Core features offline, without registration or activation.
 You can link the Core into your own noncommercial firmware. When sharing,
 include **PandaHCP-LICENSE.txt** and the credit below. For PandaGarage
 builds also keep **PandaGarage-LICENSE.txt** and **THIRD-PARTY-NOTICES.txt**.
-The matching source tag and **LGPL-SOURCES.zip** provide the application,
-linkable Core archive and LGPL library sources. See the notices for rebuild
-instructions. Commercial use of the Core requires a separate written agreement.
+The matching source tag contains the application and linkable ESP-IDF
+Core archive. See the README for build instructions. Commercial use of the Core requires a separate written agreement.
 
 PandaHCP Core by DNO Labs — https://github.com/derDeno/PandaGarage
 

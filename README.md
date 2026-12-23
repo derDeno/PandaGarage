@@ -25,8 +25,10 @@ Key Features of the PandaGarage Controller:
 
 ## Moving to PandaGarage 2.0
 
-**Updating HW-2 from 1.x?** Install the filesystem (WebUI) first, then the
-firmware from the same release. HW-1 stays on its legacy release.
+**Moving from the old HW-2 layout?** Save your settings first. The new
+ESP-IDF layout requires a full USB installation and erases settings and logs.
+Future OTA updates use a single firmware file with the WebUI included.
+HW-1 stays on its legacy release.
 Read the [2.0 migration guide](https://derdeno.github.io/PandaGarage/migration-2-0)
 for custom integrations, existing forks and update instructions.
 
@@ -34,7 +36,7 @@ for custom integrations, existing forks and update instructions.
 
 The DIY community helped get PandaGarage started. The application, WebUI
 and integrations remain available as source. We distribute the controller
-as a [precompiled ESP32-S3 library](lib/PandaHCP/README.md) to protect the
+as a [precompiled ESP32-S3 library](lib/PandaHCP/src/PandaHCP.h) to protect the
 work behind the protocol implementation. Compatible DIY boards get the
 same Core features offline, without an account, activation or board lock.
 
@@ -53,27 +55,45 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-Build firmware and filesystem images for **HW-2 only**. HW-1 is legacy code and no longer receives new builds. Use `pio run -e HW-2` for the firmware and `pio run -e HW-2 -t buildfs` for the filesystem.
+Choose **one** file for your HW-2 board from the [release downloads](https://github.com/derDeno/PandaGarage/releases).
 
-Merging a pull request from this repository's `dev` branch into `main` creates a draft release. Maintainers can also select **Actions → Firmware release → Run workflow**, choose `main` and enter the exact firmware version, such as `2.0.0`. Both paths use `VERSION` in `src/config.h` for the tag and `data/version.txt` for the WebUI. Existing tags and drafts are left untouched. Review the files and checksums before publishing the draft.
+| Situation | File | How to install |
+| --- | --- | --- |
+| First installation or migration from the old layout | `PandaGarage-HW-2-full-<version>.bin` | [Full USB installation](https://derdeno.github.io/PandaGarage/getting-started/preparation/installation/) at offset `0x0`. This replaces the partition table and all device data. |
+| Update on the new layout | `PandaGarage-HW-2-firmware-<version>.bin` | Open **Settings → Update → Firmware (.bin)** and upload this file once. |
 
-- For OTA updates, select `PandaGarage-HW-2-firmware-<version>.bin` for the firmware and `PandaGarage-HW-2-filesystem-<version>.bin` for the WebUI.
-- For a fresh installation, flash `PandaGarage-HW-2-full-<version>.bin` at offset `0x0`. This 8 MiB image overwrites the entire flash, including saved settings.
+The firmware includes the WebUI, setup wizard and translations. The two
+3520 KiB OTA slots each hold a complete application. The 1 MiB LittleFS
+partition stores logs only. A successful rollback restores the previous
+application and UI together.
 
-Release downloads include the application and Core licenses and the
-PlatformIO dependency notices. `LGPL-SOURCES.zip` provides library sources.
-Use the matching release tag for the application and linkable Core archive.
-To generate the notices and library sources after a clean HW-2 build
-on Ubuntu, run `python release_notices.py release-assets`. On other systems
-use `--gpl3` and `--lgpl21` to supply the GNU license texts.
+## Building the standalone project
+
+Use PlatformIO Core 6.2.0 with Git and Python 3.12. Install esptool 4.7.0
+for packaging. From the project root, run the following in a clean checkout.
+
+```sh
+pio run -e HW-2-IDF
+python release.py
+```
+
+The build links `prebuilt/libPandaHCP.a`. The packaging script checks the
+application, embedded assets and 8 MiB layout, then creates `release-assets/`
+with the OTA and USB images, licenses, third-party notices and SHA-256 checksums.
+
+Maintainers can run **Actions → HW-2 embedded firmware → Run workflow** on
+`main` using the exact `PROJECT_VER` from `CMakeLists.txt`. Review the draft
+and checksums before publishing. Merging a pull request does not start a release.
 
 ## WebUI development
 
 Edit the UTF-8 files in `data/`. Each page shares `assets/js/app.js` and `assets/css/ui.css`. The dashboard uses `/api/events` for live changes and `/api/status` for snapshots. Language files live in `assets/js/i18n/`.
 
-Run `pio run -e HW-2 -t buildfs` from this directory. PlatformIO runs `pack_ui.py` to prepare a compressed copy in `.pio/build/HW-2/webui/`. ESPAsyncWebServer serves these files at their original URLs. The build prints the total file payload. The size of `littlefs.bin` always matches the partition size.
+Run `pio run -e HW-2-IDF` after editing the UI. The build compresses each
+asset with `embed_ui.py` and embeds it in the application. The firmware
+serves these files at their original URLs.
 
-Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_WEBROOT` to the prepared directory to test gzip delivery. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Node is only needed for browser tests.
+Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Node is only needed for browser tests.
 
 
 ## Where to buy?

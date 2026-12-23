@@ -6,7 +6,7 @@
   <title>PandaGarage</title>
   <link rel="icon" href="/assets/img/icon.svg">
   <link rel="stylesheet" href="/assets/css/ui.css">
-  <script defer src="/assets/js/app.js"></script>
+  <script src="/assets/js/app.js"></script>
   <script defer src="/assets/js/settings.js"></script>
 </head>
 <body class="loading" data-page="update">
@@ -18,15 +18,16 @@
     <label class="field"><span i18n="input-ota-firmware"></span><input name="file" type="file" accept=".bin" required></label>
     <button class="primary" i18n="btn-update" disabled></button>
   </form>
-  <form class="panel stack" data-type="fs">
-    <label class="field"><span i18n="input-ota-filesystem"></span><input name="file" type="file" accept=".bin" required></label>
-    <button class="primary" i18n="btn-update" disabled></button>
-  </form>
-  <div class="panel stack" id="progress" role="status" hidden>
-    <p i18n="text-ota-update"></p>
-    <progress max="100"></progress>
-  </div>
 </div>
 </main>
+<dialog id="update-dialog" class="panel" aria-labelledby="update-title" aria-describedby="update-message">
+  <h2 id="update-title" tabindex="-1" autofocus></h2>
+  <label for="upload-progress"><span i18n="ota-upload"></span><output id="upload-percent"></output></label>
+  <progress id="upload-progress" max="100" value="0"></progress>
+  <label for="install-progress"><span i18n="ota-install"></span><output id="install-status"></output></label>
+  <progress id="install-progress" max="100" value="0"></progress>
+  <p id="update-message" role="status" aria-live="polite" aria-atomic="true"></p>
+  <button id="update-close" class="primary" type="button" i18n="btn-close" hidden></button>
+</dialog>
 </body>
 </html>

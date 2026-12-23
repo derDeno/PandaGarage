@@ -10,11 +10,17 @@ ready.then(ok => {
     let door, online = false, sending = false, stopping = false;
     let format, source, poll, generation = 0, revision = 0;
 
+    function canSend(action) {
+        if (!online || stopping) return false;
+        if (action === "stop") return door.stopReady ?? (door.commandReady !== false);
+        return !sending && door.commandReady !== false;
+    }
+
     function controls() {
         for (const button of buttons) {
-            button.disabled = !online || stopping || (sending && button.dataset.action !== "stop");
+            button.disabled = !canSend(button.dataset.action);
         }
-        lamp.disabled = !online || sending || stopping;
+        lamp.disabled = !canSend("light");
     }
 
     function showDoor(data) {
@@ -22,8 +28,10 @@ ready.then(ok => {
         const state = typeof data?.state === "string" ? data.state.toLowerCase().replace(/[_\s]+/g, "-") : "";
         const key = "text-door-state-" + (state?.startsWith("opening-") ? "opening" : state);
         online = !!state && state !== "not-connected" && data.statusFresh !== false && !!strings[key];
-        connection.className = "connection " + (online ? "online" : "offline");
-        connection.textContent = t(online ? "hcp-ok" : "text-door-state-not-connected");
+        const ready = online && data.commandReady !== false;
+        connection.className = "connection " + (ready ? "online" : "offline");
+        const issue = data?.latePoll ? "hcp-late_poll" : data?.stopReady ? "hcp-no_reply" : "hcp-no_poll";
+        connection.textContent = t(ready ? "hcp-ok" : online ? issue : "text-door-state-not-connected");
         const position = online && Number.isFinite(data.position_current) ?
             Math.max(0, Math.min(100, data.position_current)) : null;
         garage.classList.toggle("unknown", position === null);
@@ -96,7 +104,7 @@ ready.then(ok => {
     localize();
 
     async function send(action, state) {
-        if (!online || stopping || (sending && action !== "stop")) return;
+        if (!canSend(action)) return;
         if (action === "stop") stopping = true;
         else sending = true;
         controls();

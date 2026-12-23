@@ -2,6 +2,7 @@
 
 ready.then(ok => {
     if (!ok) return;
+    getData("setup/1").then(data => { $("restore-link").hidden = !data.allowRestore; }).catch(() => {});
     const steps = document.querySelectorAll("main .panel > :not(progress)");
     const wifi = $("wifi").elements;
     function step(index) {
