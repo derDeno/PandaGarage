@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include "pandacore/discovery.hpp"
 
 namespace ha {
 struct Entity {
@@ -156,10 +157,15 @@ struct Discovery {
 };
 
 inline std::string discoveryTopic(const char *device, const Entity &entity) {
-    std::string root = std::string("homeassistant/") + entity.type + "/" + device;
-    // Keep the original update entity ID and discovery topic across upgrades.
-    if (std::string_view(entity.type) != "update") root += std::string("/") + entity.id;
-    return root + "/config";
+    const bool update = std::string_view(entity.type) == "update";
+    if (!update) {
+        auto topic = pandacore::discovery::config_topic(entity.type, device, entity.id);
+        if (!topic.empty()) return topic;
+    }
+    // Keep the original update topic and names accepted by earlier firmware.
+    auto topic = std::string("homeassistant/") + entity.type + "/" + device;
+    if (!update) topic += std::string("/") + entity.id;
+    return topic + "/config";
 }
 
 inline void describe(JsonDocument &doc, const Entity &entity, const char *device, const std::string &base) {

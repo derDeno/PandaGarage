@@ -1,8 +1,7 @@
 #include "app.h"
 #include "runtime.h"
 #include "release.h"
-#include <esp_crt_bundle.h>
-#include <esp_http_client.h>
+#include "pandacore/github_ota.hpp"
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/queue.h>
@@ -12,59 +11,17 @@ namespace release {
 namespace {
 struct Result { Tag tag; bool ok; };
 QueueHandle_t results;
-constexpr int64_t maxBody = 256 * 1024;
-
-class Body {
-    esp_http_client_handle_t client;
-    const int64_t deadline = esp_timer_get_time() + 20000000;
-    char buffer[512];
-    int cursor = 0, count = 0, total = 0;
-    bool ended = false;
-public:
-    explicit Body(esp_http_client_handle_t http) : client(http) {}
-    int read() {
-        if (ended) return -1;
-        if (cursor == count) {
-            ended = true;
-            if (busy() || esp_timer_get_time() > deadline) return -1;
-            count = esp_http_client_read(client, buffer, sizeof(buffer));
-            cursor = 0;
-            if (count <= 0 || (total += count) > maxBody) return -1;
-            ended = false;
-        }
-        return static_cast<unsigned char>(buffer[cursor++]);
-    }
-    bool complete() {
-        int c;
-        while ((c = read()) >= 0)
-            if (c != '\r' && c != '\n' && c != '\t' && c != ' ') return false;
-        return count == 0 && total <= maxBody && esp_http_client_is_complete_data_received(client);
-    }
-};
-
-bool fetch(Tag &tag) {
-    esp_http_client_config_t config{};
-    config.url = "https://api.github.com/repos/derDeno/PandaGarage/releases/latest";
-    config.user_agent = "PandaGarage";
-    config.crt_bundle_attach = esp_crt_bundle_attach;
-    config.timeout_ms = 6000;
-    config.disable_auto_redirect = true;
-    auto http = esp_http_client_init(&config);
-    if (!http) return false;
-    Body body(http);
-    bool ok = false;
-    if (esp_http_client_open(http, 0) == ESP_OK) {
-        auto size = esp_http_client_fetch_headers(http);
-        if (size >= 0 && size <= maxBody && esp_http_client_get_status_code(http) == 200)
-            ok = parse(body, tag) && body.complete();
-    }
-    esp_http_client_cleanup(http);
-    return ok;
-}
-
 void check(void *) {
     Result result{};
-    result.ok = fetch(result.tag);
+    pandacore::github_ota::Release offer;
+    using pandacore::github_ota::Check;
+    const auto checked = pandacore::github_ota::check(
+        {repository, "", firmwareAsset}, firmwareVersion(), offer);
+    if (checked == Check::available || checked == Check::reinstall) {
+        result.ok = strlcpy(result.tag.value, offer.tag.c_str(), sizeof(result.tag.value)) < sizeof(result.tag.value);
+    } else if (checked == Check::current || checked == Check::no_asset || checked == Check::no_release) {
+        result.ok = true;
+    }
     runtime::sample(runtime::Release);
     xQueueOverwrite(results, &result);
     vTaskDelete(nullptr);

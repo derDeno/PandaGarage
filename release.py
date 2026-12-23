@@ -49,13 +49,14 @@ def validate_build(out, data, webroot=None):
     link = (out / "pandagarage_hw2.map").read_text(encoding="utf-8").replace("\\", "/")
     if "prebuilt/libPandaHCP.a(core.o)" not in link:
         raise ValueError("Unexpected controller library")
+    if "libderdeno__pandacore.a(" not in link:
+        raise ValueError("Expected the PandaCore ESP-IDF component")
     files = list(assets(data))
-    payload = b"".join(blob for _, _, blob in files)
-    if not files or app.count(payload) != 1:
-        raise ValueError("Missing or stale embedded WebUI")
+    if not files:
+        raise ValueError("Missing embedded WebUI")
     for url, _, blob in files:
-        if gzip.decompress(blob).decode("utf-8") != (data / url[1:]).read_text(encoding="utf-8"):
-            raise ValueError(f"Invalid WebUI response: {url}")
+        if blob not in app or gzip.decompress(blob).decode("utf-8") != (data / url[1:]).read_text(encoding="utf-8"):
+            raise ValueError(f"Missing or stale WebUI asset: {url}")
         if webroot:
             target = webroot / (url[1:] + ".gz")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -111,8 +112,11 @@ def package(project, result):
     libs = project / ".pio/libdeps" / TARGET
     licenses = {"ESP-IDF": sdk / "LICENSE", "ArduinoJson": libs / "ArduinoJson/LICENSE.txt",
                 "Bosch BME280": libs / "BME280_SensorAPI/LICENSE"}
-    for component in ("espressif__mqtt", "espressif__mdns", "joltwallet__littlefs"):
-        licenses[component] = project / "managed_components" / component / "LICENSE"
+    components = project / "managed_components"
+    for component in ("derdeno__pandacore", "espressif__cjson", "espressif__mqtt",
+                      "espressif__mdns", "joltwallet__littlefs"):
+        licenses[component] = components / component / "LICENSE"
+    licenses["cJSON"] = components / "espressif__cjson/cJSON/LICENSE"
     worker = (project / "data/assets/js/backup-worker.js").read_text(encoding="utf-8")
     notice, end, _ = worker.partition("*/")
     if not end or not notice.startswith("/*! @noble/hashes") or "node-forge" not in notice:

@@ -1,4 +1,5 @@
 #pragma once
+#include "pandacore/captive_dns.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -41,30 +42,21 @@ inline size_t answer(uint8_t *packet, size_t length, size_t capacity, uint32_t i
     if (length < 17 || length > capacity || (packet[2] & 0xfe) ||
         packet[4] || packet[5] != 1 || packet[6] || packet[7] || packet[8] || packet[9])
         return 0;
-    size_t cursor = 12;
-    while (cursor < length && packet[cursor]) {
-        size_t label = packet[cursor++];
-        if (label > 63 || label > length - cursor) return 0;
-        cursor += label;
+    uint8_t address[4];
+    memcpy(address, &ipv4NetworkOrder, sizeof(address));
+    const auto flags = packet[2];
+    auto size = pandacore::captive_dns::reply(packet, length, capacity, address);
+    if (!size) return 0;
+    const auto end = size - (packet[7] ? 16 : 0);
+    if (end < 18 || packet[end - 2] || packet[end - 1] != 1) return 0;
+    // Keep an IPv4 answer for ANY queries and the short portal TTL.
+    if (packet[end - 4] == 0 && packet[end - 3] == 255) {
+        packet[2] = flags;
+        packet[end - 3] = 1;
+        size = pandacore::captive_dns::reply(packet, end, capacity, address);
+        packet[end - 3] = 255;
     }
-    if (cursor == 12 || cursor - 12 >= 255 || length - cursor < 5) return 0;
-    ++cursor;
-    const unsigned type = (packet[cursor] << 8) | packet[cursor + 1];
-    if (packet[cursor + 2] || packet[cursor + 3] != 1) return 0;
-    cursor += 4;
-
-    // Let clients reuse the IPv4 result briefly while opening the portal.
-    // AAAA and other types still get NOERROR with no data.
-    packet[2] = 0x84 | (packet[2] & 1);
-    packet[3] = 0;
-    packet[10] = packet[11] = 0;
-    if (type != 1 && type != 255) return cursor;
-    constexpr uint8_t record[] = {0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 5, 0, 4};
-    if (capacity - cursor < sizeof(record) + 4) return 0;
-    packet[7] = 1;
-    memcpy(packet + cursor, record, sizeof(record));
-    cursor += sizeof(record);
-    memcpy(packet + cursor, &ipv4NetworkOrder, 4);
-    return cursor + 4;
+    if (size > end) packet[end + 9] = 5;
+    return size;
 }
 } // namespace captive

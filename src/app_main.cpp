@@ -5,7 +5,7 @@
 #include "runtime.h"
 #include "wifi_settings.h"
 #include <driver/gpio.h>
-#include <esp_ota_ops.h>
+#include "pandacore/ota.hpp"
 #include <esp_task_wdt.h>
 #include <atomic>
 #include <esp_efuse.h>
@@ -47,7 +47,10 @@ bool claimMaintenance(bool retryReset) {
     if (settings.configured) PandaHCP::cancelPause();
     return false;
 }
-void finishMaintenance(bool restart) {
+static std::atomic<uint32_t> restartDelay{250};
+
+void finishMaintenance(bool restart, uint32_t restartDelayMs) {
+    if (restart) restartDelay = restartDelayMs;
     if (!restart && settings.configured) PandaHCP::cancelPause();
     mode = restart ? Mode::Restarting : Mode::Running;
     wakeApplication();
@@ -142,7 +145,7 @@ static bool loadSettings() {
 static void bootFailed() {
     if (mode == Mode::Validating) {
         ESP_LOGE("boot", "Startup validation failed, requesting rollback");
-        esp_ota_mark_app_invalid_rollback_and_reboot();
+        pandacore::ota::reject_running();
         ESP_LOGE("boot", "No usable rollback image");
         // Keep the application notification target alive if rollback cannot reboot.
         for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
@@ -182,9 +185,7 @@ static bool repairSettings() {
 extern "C" void app_main() {
     esp_log_level_set("*", ESP_LOG_WARN);
     application = xTaskGetCurrentTaskHandle();
-    esp_ota_img_states_t state{};
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-        state == ESP_OTA_IMG_PENDING_VERIFY) mode = Mode::Validating;
+    if (pandacore::ota::pending_verification()) mode = Mode::Validating;
     if (!layoutValid()) {
         ESP_LOGE("boot", "Incompatible flash layout. Install the HW-2 factory image over USB.");
         return bootFailed();
@@ -291,7 +292,7 @@ extern "C" void app_main() {
             auto decision = policy::validate(elapsed, http, alive, !controller || PandaHCP::driverReady());
             if (decision == policy::Boot::Reject) return bootFailed();
             if (decision == policy::Boot::Accept) {
-                if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return bootFailed();
+                if (pandacore::ota::confirm_running() != ESP_OK) return bootFailed();
                 mode = Mode::Running;
                 recordLog("BOOT", "Firmware validated", 2);
             }
@@ -323,7 +324,7 @@ extern "C" void app_main() {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
     }
     esp_task_wdt_delete(nullptr);
-    vTaskDelay(pdMS_TO_TICKS(250));
+    vTaskDelay(pdMS_TO_TICKS(restartDelay.load()));
     if (settings.configured) {
         PandaHCP::preparePause();
         PandaHCP::stopForRestart();

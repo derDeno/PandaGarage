@@ -36,7 +36,7 @@ const snapshot = fixtures["backup/export"] = {schema:1, hardware:"HW-2", firmwar
 }};
 fixtures["backup/preview"] = {status:"valid"};
 fixtures["backup/restore"] = {status:"trial"};
-let stream, last, failure, holdUpload;
+let stream, last, failure, holdUpload, githubState, githubPost;
 const backupRequests = [];
 const send = (res, type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify(data) + "\n\n");
 const server = http.createServer(async (req, res) => {
@@ -54,6 +54,16 @@ const server = http.createServer(async (req, res) => {
     }
     const key = url.slice(5);
     if (failure === key) return res.writeHead(key === "auth" ? 403 : 503).end();
+    if (key === "ota/github") {
+        if (!githubState) return res.writeHead(404).end();
+        if (req.method === "POST") {
+            let tag = "";
+            for await (const chunk of req) tag += chunk;
+            githubPost = {tag, authorization:req.headers.authorization};
+            githubState = {state:"installing"};
+        }
+        return res.end(JSON.stringify(githubState));
+    }
     if (["events","network-test","network-scan"].includes(key)) {
         res.writeHead(200, {"Content-Type":"text/event-stream"});
         if (key === "events") {
@@ -382,6 +392,28 @@ async function test() {
         assert.ok(await page.locator("#update-close").isHidden());
         assert.match(await page.textContent("#update-message"), /\(\d s\)/);
         await shot("ota-complete");
+
+        githubState = {state:"available", tag:"2.1.0", reinstall:false};
+        await open("/settings/update");
+        const firstGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
+        await page.click("#github-install");
+        await firstGithub;
+        await page.waitForSelector("#update-dialog:visible");
+        assert.ok(await page.locator("#upload-progress").isHidden());
+        assert.deepEqual(githubPost, {tag:"2.1.0", authorization:"fixture"});
+        githubState = {state:"install_failed", tag:"2.1.0"};
+        await page.waitForSelector("#update-close:visible");
+        assert.ok(await page.locator("#update-message.error").isVisible());
+        await page.click("#update-close");
+        githubPost = undefined;
+        const retryGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
+        await page.click("#github-install");
+        await retryGithub;
+        assert.deepEqual(githubPost, {tag:"2.1.0", authorization:"fixture"});
+        githubState = {state:"staged"};
+        await page.waitForSelector('#install-progress[value="100"]');
+        githubState = undefined;
+
         await open("/settings/backup");
         await shot("backup");
         page.setDefaultTimeout(15000);

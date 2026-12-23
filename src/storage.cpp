@@ -2,7 +2,7 @@
 #include "policy.h"
 #include "runtime.h"
 #include "storage.h"
-#include <esp_app_format.h>
+#include "pandacore/ota.hpp"
 #include <algorithm>
 #include <esp_littlefs.h>
 #include <esp_ota_ops.h>
@@ -116,48 +116,6 @@ public:
     }
 };
 
-class Writer {
-    const UploadDeadline &deadline;
-    const esp_partition_t *target = nullptr;
-    esp_ota_handle_t ota = 0;
-    size_t position = 0;
-public:
-    explicit Writer(const UploadDeadline &limit) : deadline(limit) {}
-    ~Writer() {
-        if (ota) esp_ota_abort(ota);
-    }
-
-    bool begin(size_t size, std::string_view first) {
-        target = esp_ota_get_next_update_partition(nullptr);
-        constexpr size_t offset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
-        if (!target || target->size != Upload::slotSize || size > target->size ||
-            first.size() < offset + sizeof(esp_app_desc_t) || uint8_t(first.front()) != 0xe9)
-            return false;
-        esp_app_desc_t desc{};
-        memcpy(&desc, first.data() + offset, sizeof(desc));
-        if (desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
-            strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof(desc.project_name)))
-            return false;
-        return deadline.canStart() && esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &ota) == ESP_OK;
-    }
-
-    bool write(const void *data, size_t size) {
-        if (!deadline.canStart() || size > target->size - position ||
-            esp_ota_write(ota, data, size) != ESP_OK) return false;
-        position += size;
-        return true;
-    }
-
-    bool finish() {
-        if (!deadline.canStart()) return false;
-        esp_app_desc_t desc{};
-        auto result = esp_ota_end(ota);
-        ota = 0;
-        return result == ESP_OK && esp_ota_get_partition_description(target, &desc) == ESP_OK &&
-               !strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof(desc.project_name)) &&
-               deadline.canStart() && esp_ota_set_boot_partition(target) == ESP_OK;
-    }
-};
 } // namespace
 
 static const esp_partition_t *logPartition() {
@@ -284,28 +242,42 @@ UploadResult installUpload(httpd_req_t *req, void (*progress)(int)) {
         return UploadResult::Invalid;
     const auto prepared = upload.prepare(req->content_len, type, data, reader, [&] { return beginUpdate(deadline); });
     if (prepared != UploadResult::Success) return prepared;
-    const size_t size = upload.size;
-    const bool success = [&] {
-        Writer writer(deadline);
-        size_t sent = sizeof(data) - upload.body;
-        if (!writer.begin(size, {data + upload.body, sent}) || !writer.write(data + upload.body, sent))
-            return false;
+    struct Stream {
+        UploadReader &reader;
+        const UploadDeadline &deadline;
+        const Upload &upload;
+        std::string_view buffered;
+        void (*progress)(int);
+        size_t sent = 0;
         int previous = 0;
-        while (sent < size) {
-            size_t n = std::min(sizeof(data), size - sent);
-            if (!reader.receive(data, n) || !writer.write(data, n)) return false;
-            sent += n;
-            int percent = int(sent * 100 / size);
-            if (percent >= previous + 5 && percent < 100) progress(previous = percent);
+    } stream{reader, deadline, upload, {data + upload.body, sizeof(data) - upload.body}, progress};
+    const auto read = [](void *context, void *output, size_t count) -> int {
+        auto &stream = *static_cast<Stream *>(context);
+        if (!stream.deadline.canStart()) return -1;
+        if (!stream.buffered.empty()) {
+            count = std::min(count, stream.buffered.size());
+            memcpy(output, stream.buffered.data(), count);
+            stream.buffered.remove_prefix(count);
+        } else if (!stream.reader.receive(static_cast<char *>(output), count) || !stream.deadline.canStart()) {
+            return -1;
         }
-        size_t remaining = upload.total - size + upload.trailer.size();
-        if (!reader.receive(data, remaining)) return false;
-        std::string_view tail(data, remaining);
-        if (!upload.complete(tail)) {
-            if (upload.total > Upload::slotSize || !upload.complete(tail.substr(2)) || !writer.write(data, 2)) return false;
-        }
-        return writer.finish();
-    }();
+        stream.sent += count;
+        const auto percent = int(stream.sent * 100 / stream.upload.size);
+        if (percent >= stream.previous + 5 && percent < 100) stream.progress(stream.previous = percent);
+        return static_cast<int>(count);
+    };
+    pandacore::ota::Policy policy;
+    policy.allow_boot_mismatch = true;
+    policy.context = &stream;
+    policy.validate = [](const esp_partition_t &, const esp_app_desc_t &, void *context) -> esp_err_t {
+        auto &stream = *static_cast<Stream *>(context);
+        char tail[80];
+        const size_t length = stream.upload.total - stream.upload.size + stream.upload.trailer.size();
+        return length <= sizeof(tail) && stream.reader.receive(tail, length) &&
+               stream.upload.complete({tail, length}) && stream.deadline.canStart()
+               ? ESP_OK : ESP_ERR_INVALID_STATE;
+    };
+    const bool success = pandacore::ota::install(read, &stream, upload.size, policy) == ESP_OK;
     progress(success ? 100 : -1);
     finishMaintenance(success);
     return success ? UploadResult::Success : UploadResult::Invalid;

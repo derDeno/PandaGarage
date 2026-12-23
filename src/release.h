@@ -5,28 +5,13 @@
 
 namespace release {
 constexpr char url[] = "https://github.com/derDeno/PandaGarage/releases/latest";
+constexpr char repository[] = "derDeno/PandaGarage";
+// The public 2.0.0 asset has the old Arduino project identity.
+constexpr char firmwareAsset[] =
+    R"(^PandaGarage-HW-2-firmware-(2\.[1-9][0-9]*|([3-9]|[1-9][0-9]+)\.[0-9]+)\.[0-9]+\.bin$)";
 constexpr int64_t day = 86400LL * 1000000;
 constexpr int64_t retry = 900LL * 1000000;
 struct Tag { char value[64]{}; };
-
-// Filter while streaming so the release notes and asset list never have to
-// fit in the ESP32 heap. Only a complete, stable release replaces the cache.
-template<class Reader>
-bool parse(Reader &input, Tag &out) {
-    JsonDocument filter, result;
-    filter["tag_name"] = true;
-    filter["draft"] = true;
-    filter["prerelease"] = true;
-    if (filter.overflowed() || deserializeJson(result, input, DeserializationOption::Filter(filter)) ||
-        result.overflowed() || !result["draft"].is<bool>() || result["draft"].as<bool>() ||
-        !result["prerelease"].is<bool>() || result["prerelease"].as<bool>()) return false;
-    auto tag = result["tag_name"].as<JsonString>();
-    if (!tag || !tag.size() || tag.size() >= sizeof(out.value)) return false;
-    for (size_t i = 0; i < tag.size(); ++i)
-        if (static_cast<unsigned char>(tag.c_str()[i]) <= 32) return false;
-    memcpy(out.value, tag.c_str(), tag.size() + 1);
-    return true;
-}
 
 inline void describe(JsonDocument &state, const char *installed, const Tag &latest, int percent) {
     state["installed_version"] = installed;

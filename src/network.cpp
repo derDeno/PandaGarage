@@ -3,6 +3,7 @@
 #include "runtime.h"
 #include "wifi_settings.h"
 #include "captive_dns.h"
+#include "pandacore/wifi_station.hpp"
 #include <esp_attr.h>
 #include <esp_system.h>
 #include <esp_event.h>
@@ -24,6 +25,7 @@ constexpr uint32_t requestMagic = 0x47525731;
 RTC_NOINIT_ATTR Request nextBoot;
 Request trial{};
 EventGroupHandle_t state;
+std::atomic<bool> stationConnected{false};
 constexpr EventBits_t online = BIT0, disconnected = BIT1;
 
 // The default IDF DHCP server advertises the AP address as the DNS server.
@@ -76,7 +78,8 @@ void onEvent(void *, esp_event_base_t base, int32_t id, void *) {
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) event = LinkEvent::Disconnected;
     else return;
 
-    const auto action = policy::linkEvent(xEventGroupGetBits(state) & online, event);
+    const auto action = policy::linkEvent(stationConnected, event);
+    stationConnected = action.online;
     if (action.online) {
         xEventGroupClearBits(state, disconnected);
         xEventGroupSetBits(state, online);
@@ -94,11 +97,11 @@ bool connect(const char *ssid, const char *password) {
     memcpy(config.sta.ssid, ssid, strlen(ssid));
     memcpy(config.sta.password, password, strlen(password));
     config.sta.threshold.authmode = password[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    stationConnected = false;
     xEventGroupClearBits(state, online | disconnected);
-    if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK || esp_wifi_connect() != ESP_OK)
-        return false;
-    auto bits = xEventGroupWaitBits(state, online | disconnected, pdFALSE, pdFALSE,
-                                   pdMS_TO_TICKS(20000));
+    if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK) return false;
+    const auto bits = pandacore::wifi_station::connect_once(
+        {state, stationConnected, online, disconnected}, pdMS_TO_TICKS(20000));
     wifi_ap_record_t ap{};
     if ((bits & online) && esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
         !strcmp(reinterpret_cast<const char *>(ap.ssid), ssid)) return true;
@@ -138,7 +141,7 @@ void reconnect(void *) {
 }
 } // namespace
 
-bool networkOnline() { return state && (xEventGroupGetBits(state) & online); }
+bool networkOnline() { return stationConnected; }
 
 void loadNetworkRequest() {
     if (esp_reset_reason() == ESP_RST_SW && nextBoot.magic == requestMagic &&
@@ -175,7 +178,7 @@ bool saveWifi(const char *ssid, const char *password) {
 
 bool testNetwork(const char *ssid, const char *password) {
     if (settings.configured) return false;
-    if (xEventGroupGetBits(state) & online) {
+    if (networkOnline()) {
         if (esp_wifi_disconnect() != ESP_OK ||
             !(xEventGroupWaitBits(state, disconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(1000))
               & disconnected)) return false;

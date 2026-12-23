@@ -14,6 +14,11 @@
 <a class="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
 <h1 i18n="title-update"></h1>
 <div class="stack">
+  <section id="github-update" class="panel" hidden>
+    <h2 i18n="ota-github"></h2>
+    <p id="github-update-status" role="status"></p>
+    <button id="github-install" class="primary" type="button" disabled></button>
+  </section>
   <form class="panel stack" data-type="fw">
     <label class="field"><span i18n="input-ota-firmware"></span><input name="file" type="file" accept=".bin" required></label>
     <button class="primary" i18n="btn-update" disabled></button>
@@ -22,7 +27,7 @@
 </main>
 <dialog id="update-dialog" class="panel" aria-labelledby="update-title" aria-describedby="update-message">
   <h2 id="update-title" tabindex="-1" autofocus></h2>
-  <label for="upload-progress"><span i18n="ota-upload"></span><output id="upload-percent"></output></label>
+  <label id="upload-label" for="upload-progress"><span i18n="ota-upload"></span><output id="upload-percent"></output></label>
   <progress id="upload-progress" max="100" value="0"></progress>
   <label for="install-progress"><span i18n="ota-install"></span><output id="install-status"></output></label>
   <progress id="install-progress" max="100" value="0"></progress>

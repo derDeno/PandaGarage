@@ -10,6 +10,12 @@
 #include "runtime.h"
 #include "input.h"
 #include "backup.h"
+#include "pandacore/http.hpp"
+#include "pandacore/pandacore.hpp"
+#include "pandacore/github_ota_http.hpp"
+#include "release.h"
+#include <optional>
+#include <ctime>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -32,10 +38,9 @@ using Request = httpd_req_t *;
 using std::string_view;
 
 esp_err_t json(Request req, const char *body, const char *status = "200 OK") {
-    httpd_resp_set_type(req, "application/json");
     httpd_resp_set_status(req, status);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_sendstr(req, body);
+    return pandacore::http::json(req, body);
 }
 
 esp_err_t reply(Request req, const JsonDocument &doc) {
@@ -229,8 +234,9 @@ void info(JsonObject out) {
         out["mdnsHostname"] = mdns;
     }
     out["time"] = time(nullptr);
-    out["uptime"] = esp_timer_get_time() / 1000;
-    out["freeHeap"] = esp_get_free_heap_size();
+    const auto system = pandacore::system_info();
+    out["uptime"] = system.uptime_us / 1000;
+    out["freeHeap"] = system.free_heap;
     out["restartReason"] = restartReason();
     out["version_fw"] = firmwareVersion();
     out["sn"] = settings.serial;
@@ -250,9 +256,11 @@ esp_err_t asset(Request req, string_view path) {
         httpd_resp_set_status(req, "304 Not Modified");
         return httpd_resp_send(req, nullptr, 0);
     }
+    const auto *embedded = pandacore::web::find(file->path.data());
+    if (!embedded) return httpd_resp_send_404(req);
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-    httpd_resp_set_type(req, file->mime);
-    return httpd_resp_send(req, reinterpret_cast<const char *>(webui::payload + file->offset), file->length);
+    httpd_resp_set_type(req, embedded->mime);
+    return httpd_resp_send(req, reinterpret_cast<const char *>(embedded->gzip), embedded->size);
 }
 
 using backup::flags;
@@ -612,6 +620,31 @@ bool fromAccessPoint(Request req) {
 
 UploadGate uploadGate;
 SemaphoreHandle_t handlerLock;
+std::optional<UploadDeadline> githubDeadline;
+pandacore::github_ota::HttpUpdates githubUpdates(
+    {release::repository, "", release::firmwareAsset}, [] {
+        pandacore::ota::Policy options;
+        options.allow_boot_mismatch = true;
+        options.prepare = [](const esp_app_desc_t &, void *) -> esp_err_t {
+            githubDeadline.emplace(esp_timer_get_time, policy::uploadWindow, PandaHCP::pauseStillIdle);
+            if (layoutValid() && beginUpdate(*githubDeadline)) {
+                updateProgress(0);
+                return ESP_OK;
+            }
+            githubDeadline.reset();
+            return ESP_ERR_INVALID_STATE;
+        };
+        options.validate = [](const esp_partition_t &, const esp_app_desc_t &, void *) -> esp_err_t {
+            return githubDeadline && githubDeadline->canStart() ? ESP_OK : ESP_ERR_INVALID_STATE;
+        };
+        options.finished = [](esp_err_t result, void *) {
+            if (!githubDeadline) return;
+            githubDeadline.reset();
+            updateProgress(result == ESP_OK ? 100 : -1);
+            finishMaintenance(result == ESP_OK, 3000);
+        };
+        return options;
+    }());
 
 // Only one transient worker is admitted. Hand off the request after creating
 // the worker so allocation failure cannot strand an async socket.
@@ -637,7 +670,7 @@ void uploadTask(void *) {
 }
 
 esp_err_t startUpload(Request req) {
-    const auto result = uploadGate.start(PandaHCP::canPause, [&] {
+    const auto result = uploadGate.start([] { return !githubUpdates.installing() && PandaHCP::canPause(); }, [&] {
         TaskHandle_t worker;
         if (xTaskCreatePinnedToCore(uploadTask, "upload", 12288,
                                     nullptr, 4, &worker, 0) != pdPASS) return false;
@@ -659,23 +692,38 @@ esp_err_t handleRequest(Request req) {
     path = path.substr(0, path.find('?'));
     bool write = req->method == HTTP_POST;
     const bool upload = write && path == "/api/ota/fw";
+    const bool github = path == "/api/ota/github";
+    const bool firmwareWrite = upload || (github && write);
+    if (github && req->method == HTTP_GET) {
+        if (!settings.configured || !authorized(req)) return json(req, "{}", "403 Forbidden");
+        if (resetPending()) httpd_resp_set_hdr(req, "X-Reset-Pending", "1");
+        if (std::time(nullptr) < 1700000000) return json(req, R"({"state":"awaiting_clock"})");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return githubUpdates.status(req);
+    }
     if (busy()) {
         auto result = json(req, "{}", "503 Service Unavailable");
-        return upload ? ESP_FAIL : result;
+        return firmwareWrite ? ESP_FAIL : result;
     }
     if (resetPending()) {
         httpd_resp_set_hdr(req, "X-Reset-Pending", "1");
-        if (upload || path.starts_with("/api/backup/") || (write && (path.starts_with("/api/settings/") || path == "/api/restart"))) {
+        if (firmwareWrite || path.starts_with("/api/backup/") || (write && (path.starts_with("/api/settings/") || path == "/api/restart"))) {
             pendingReset(req);
             return ESP_FAIL; // no body drain for blocked requests
         }
     }
-    if (upload) {
+    if (firmwareWrite) {
         if (!settings.configured || !authorized(req)) {
             json(req, "{}", "403 Forbidden");
             return ESP_FAIL;
         }
-        return startUpload(req);
+        if (upload) return startUpload(req);
+        if (uploadGate.inProgress() || !PandaHCP::canPause()) {
+            maintenanceBusy(req);
+            return ESP_FAIL;
+        }
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return githubUpdates.install(req);
     }
     if (!settings.configured && !fromAccessPoint(req)) return json(req, "{}", "403 Forbidden");
     if (req->method == HTTP_DELETE) {
@@ -725,13 +773,8 @@ esp_err_t handleRequest(Request req) {
     char body[1536];
     if (write) {
         if (req->content_len >= sizeof(body)) return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Too large");
-        size_t n = 0;
-        while (n < req->content_len) {
-            int read = httpd_req_recv(req, body + n, req->content_len - n);
-            if (read <= 0) return ESP_FAIL;
-            n += read;
-        }
-        if (!form.parse(body, n)) return invalid(req);
+        if (pandacore::http::read_body_bytes(req, body, sizeof(body) - 1) != ESP_OK) return ESP_FAIL;
+        if (!form.parse(body, req->content_len)) return invalid(req);
     }
     if (!settings.configured) return provision(req, path, form);
     JsonDocument doc;
@@ -831,7 +874,7 @@ bool serverReady() {
 }
 
 void startServer() {
-    assetsValid = webui::complete(esp_rom_crc32_le(0, webui::payload, sizeof(webui::payload)));
+    assetsValid = webui::complete(esp_rom_crc32_le);
     if (!assetsValid) ESP_LOGE("http", "Embedded WebUI integrity check failed");
     incoming = xQueueCreate(maxStreams, sizeof(Request));
     streamSlots = xSemaphoreCreateCounting(maxStreams, maxStreams);
@@ -847,12 +890,10 @@ void startServer() {
     config.lru_purge_enable = true;
     config.send_wait_timeout = 2;
     config.recv_wait_timeout = 3;
-    ESP_ERROR_CHECK(httpd_start(&server, &config));
-    for (auto method : {HTTP_GET, HTTP_POST, HTTP_DELETE}) {
-        httpd_uri_t handler{};
-        handler.uri = "/*";
-        handler.method = method;
-        handler.handler = route;
-        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &handler));
-    }
+    const httpd_uri_t routes[] = {
+        {.uri = "/*", .method = HTTP_GET, .handler = route, .user_ctx = nullptr},
+        {.uri = "/*", .method = HTTP_POST, .handler = route, .user_ctx = nullptr},
+        {.uri = "/*", .method = HTTP_DELETE, .handler = route, .user_ctx = nullptr},
+    };
+    ESP_ERROR_CHECK(pandacore::http::start_transport(server, config, routes, std::size(routes)));
 }

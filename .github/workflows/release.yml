@@ -55,7 +55,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          notes=(--notes "HW-2 OTA: upload only PandaGarage-HW-2-firmware-$VERSION.bin. The WebUI is included. First installation or a change from the previous layout requires PandaGarage-HW-2-full-$VERSION.bin over USB and erases settings and logs.")
+          notes=(--notes "On a board with the embedded WebUI, open Settings → Update to install compatible releases from GitHub or upload PandaGarage-HW-2-firmware-$VERSION.bin. First installation or migration from the old layout requires PandaGarage-HW-2-full-$VERSION.bin over USB and erases settings and logs.")
           if [[ "$VERSION" == 2.0.0 ]]; then
             notes=(--notes-file RELEASE-2.0.md)
           fi

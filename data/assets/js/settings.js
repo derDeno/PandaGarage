@@ -139,6 +139,71 @@ function setupOta() {
     const dialog = $("update-dialog"), close = $("update-close"), message = $("update-message");
     const uploadBar = $("upload-progress"), installBar = $("install-progress");
     const status = $("install-status");
+    const github = $("github-update"), githubStatus = $("github-update-status"), githubInstall = $("github-install");
+    let offer;
+
+    function startDialog(fromGithub) {
+        forms.forEach(form => [...form.elements].forEach(field => field.disabled = true));
+        githubInstall.disabled = true;
+        notice();
+        close.hidden = true;
+        $("upload-label").hidden = uploadBar.hidden = fromGithub;
+        $("update-title").textContent = t(fromGithub ? "ota-github" : "ota-fw");
+        uploadBar.value = installBar.value = 0;
+        $("upload-percent").textContent = "0%";
+        status.textContent = t(fromGithub ? "ota-writing" : "ota-waiting");
+        message.className = "";
+        message.textContent = t("text-ota-update");
+        dialog.showModal();
+    }
+
+    async function githubState(result, pending, timeout) {
+        const deadline = Date.now() + timeout;
+        while (pending.includes(result.state) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 750));
+            result = await getData("ota/github");
+        }
+        return result;
+    }
+
+    async function checkGithub() {
+        githubInstall.disabled = true;
+        offer = undefined;
+        try {
+            const initial = await getData("ota/github");
+            github.hidden = false;
+            githubStatus.textContent = t("ota-github-checking");
+            const result = await githubState(initial, ["idle", "checking", "awaiting_clock"], 40000);
+            if ((result.state === "available" || result.state === "install_failed") && result.tag) {
+                offer = result;
+                githubStatus.textContent = result.tag;
+                githubInstall.textContent = t(result.reinstall ? "ota-github-reinstall" : "btn-update");
+                githubInstall.disabled = false;
+            } else {
+                githubStatus.textContent = t(result.state === "current" || result.state === "no_release" ||
+                    result.state === "no_asset" ? "ota-github-unavailable" : "ota-github-check-failed");
+            }
+        } catch (error) {
+            if (error.status !== 404) githubStatus.textContent = t("ota-github-check-failed");
+        }
+    }
+
+    githubInstall.onclick = async () => {
+        if (!offer || githubInstall.disabled || dialog.open) return;
+        startDialog(true);
+        installBar.removeAttribute("value");
+        try {
+            const initial = JSON.parse(await api("ota/github", offer.tag, "POST"));
+            const result = await githubState(initial, ["installing"], 150000);
+            if (result.state === "install_failed") return showError(t("title-ota-failed"));
+            if (result.state !== "staged") return showError(t("ota-disconnected"));
+            installed();
+        } catch (error) {
+            showError(t(error.status === 423 ? "reset-pending" :
+                error.status ? "title-ota-failed" : "ota-disconnected"));
+            void checkGithub();
+        }
+    };
     dialog.oncancel = event => { if (close.hidden) event.preventDefault(); };
     close.onclick = () => dialog.close();
 
@@ -157,6 +222,7 @@ function setupOta() {
         message.textContent = text;
         close.hidden = false;
         close.focus();
+        githubInstall.disabled = !offer;
         for (const form of forms) {
             form.elements.file.disabled = false;
             form.elements.file.onchange();
@@ -192,16 +258,7 @@ function setupOta() {
             event.preventDefault();
             if (button.disabled || dialog.open) return;
             const body = new FormData(form);
-            forms.forEach(f => [...f.elements].forEach(field => field.disabled = true));
-            notice();
-            close.hidden = true;
-            $("update-title").textContent = t("ota-fw");
-            uploadBar.value = installBar.value = 0;
-            $("upload-percent").textContent = "0%";
-            status.textContent = t("ota-waiting");
-            message.className = "";
-            message.textContent = t("text-ota-update");
-            dialog.showModal();
+            startDialog(false);
             let events;
             try {
                 // The stream is shared. Only this upload's HTTP response confirms success.
@@ -225,6 +282,7 @@ function setupOta() {
             }
         };
     }
+    void checkGithub();
 }
 
 ready.then(async ok => {

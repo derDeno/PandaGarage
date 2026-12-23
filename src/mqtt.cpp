@@ -6,7 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <esp_log.h>
-#include <mqtt_client.h>
+#include "pandacore/mqtt.hpp"
 #include <freertos/queue.h>
 #include <string>
 
@@ -170,8 +170,8 @@ void handle(void *, esp_event_base_t, int32_t event, void *data) {
         wakePublisher();
     }
     // Never act on retained commands or partially received messages.
-    if (event != MQTT_EVENT_DATA || busy() || msg->retain || msg->current_data_offset ||
-        msg->data_len <= 0 || msg->data_len != msg->total_data_len || !msg->topic) return;
+    if (event != MQTT_EVENT_DATA || busy() || msg->retain || !pandacore::mqtt::complete_message(*msg))
+        return;
     std::string_view topic(msg->topic, msg->topic_len), value(msg->data, msg->data_len);
     if (topic == "homeassistant/status" && value == "online") {
         refresh.requested = true;

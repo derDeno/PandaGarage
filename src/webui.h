@@ -3,12 +3,13 @@
 #include <cstdint>
 #include <iterator>
 #include <string_view>
+#include "pandacore/web_assets.hpp"
 
 namespace webui {
 struct Asset {
     std::string_view path;
-    const char *mime, *etag;
-    uint32_t offset, length;
+    const char *etag;
+    uint32_t length;
 };
 #include "webui_assets.h"
 
@@ -39,15 +40,15 @@ inline bool matches(std::string_view header, std::string_view etag) {
     return false;
 }
 
-inline bool complete(uint32_t actual) {
-    if (actual != checksum) return false;
-    size_t pos = 0;
+inline bool complete(uint32_t (*crc)(uint32_t, const uint8_t *, uint32_t)) {
+    uint32_t actual = 0;
     for (const auto &file : assets) {
-        if (file.offset != pos || file.length < 18 || file.length > sizeof(payload) - pos ||
-            payload[pos] != 0x1f || payload[pos + 1] != 0x8b) return false;
-        pos += file.length;
+        const auto *embedded = pandacore::web::find(file.path.data());
+        if (!embedded || embedded->size != file.length || embedded->size < 18 ||
+            embedded->gzip[0] != 0x1f || embedded->gzip[1] != 0x8b) return false;
+        actual = crc(actual, embedded->gzip, file.length);
     }
-    if (pos != sizeof(payload)) return false;
+    if (actual != checksum) return false;
     for (auto path : {"/", "/auth", "/captive", "/info", "/logs", "/settings", "/settings/update",
                       "/settings/backup", "/assets/js/backup.js", "/assets/js/backup-worker.js",
                       "/settings/wifi", "/settings/ha", "/settings/device", "/settings/security",

@@ -1,4 +1,4 @@
-"""Generate flash-resident, byte-identical HTTP responses before compilation."""
+"""Stage the WebUI for PandaCore and retain PandaGarage cache and recovery metadata."""
 import gzip
 import hashlib
 from pathlib import Path
@@ -24,22 +24,26 @@ def assets(root):
         yield url, TYPES[path.suffix], gzip.compress(source, compresslevel=9, mtime=0)
 
 
-def generate(root, out):
+def generate(root, out, web):
     files = list(assets(root))
     payload = b"".join(data for _, _, data in files)
     if not payload:
         raise ValueError("Missing WebUI assets")
     # One content revision invalidates every cached dependency, including on rollback.
     revision = hashlib.sha256(payload).hexdigest()[:24]
-    rows = ["alignas(4) static constexpr unsigned char payload[] = {"]
-    for start in range(0, len(payload), 24):
-        rows.append(",".join(str(v) for v in payload[start:start+24]) + ",")
-    rows.extend(["};", "static constexpr Asset assets[] = {"])
-    offset = 0
-    for index, (url, mime, data) in enumerate(files):
+    rows = ["static constexpr Asset assets[] = {"]
+    for index, (url, _, data) in enumerate(files):
+        target = web / url[1:]
+        content = gzip.decompress(data)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.is_file() or target.read_bytes() != content:
+            target.write_bytes(content)
         tag = f'\\"{revision}-{index}\\"'
-        rows.append(f'{{"{url}", "{mime}", "{tag}", {offset}, {len(data)}}},')
-        offset += len(data)
+        rows.append(f'{{"{url}", "{tag}", {len(data)}}},')
+    manifest = web / "assets.txt"
+    names = "".join(url[1:] + "\n" for url, _, _ in files)
+    if not manifest.is_file() or manifest.read_text(encoding="utf-8") != names:
+        manifest.write_text(names, encoding="utf-8", newline="\n")
     rows.extend(["};", f"static constexpr uint32_t checksum = {zlib.crc32(payload)}u;", ""])
     output = "\n".join(rows)
     out.mkdir(exist_ok=True, parents=True)
@@ -51,4 +55,5 @@ def generate(root, out):
 
 if "Import" in globals():
     Import("env")
-    generate(Path(env.subst("$PROJECT_DATA_DIR")), Path(env.subst("$BUILD_DIR")))
+    generate(Path(env.subst("$PROJECT_DATA_DIR")), Path(env.subst("$BUILD_DIR")),
+             Path(env.subst("$PROJECT_DIR")) / "web")

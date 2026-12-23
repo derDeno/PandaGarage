@@ -128,7 +128,7 @@ async function api(path, body, method = body === undefined ? "GET" : "POST", tim
     const token = storage.get("token");
     if (token && page !== "auth" && page !== "captive") headers.Authorization = token;
     if (path === "control") headers["X-Access-Source"] = "webui";
-    if (body && !(body instanceof FormData)) body = new URLSearchParams(body);
+    if (body && typeof body !== "string" && !(body instanceof FormData)) body = new URLSearchParams(body);
     try {
         if (onUpload) return await upload("/api/" + path, body, headers, timeout, onUpload);
         return await request("/api/" + path, {method, headers, body, cache:"no-store"}, timeout);

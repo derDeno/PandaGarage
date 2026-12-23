@@ -1,4 +1,28 @@
 dependencies:
+  derdeno/pandacore:
+    component_hash: f78993fc2acf9fe0292d8c429d75a4bafb3c632c0389a0eb6dade5243c594540
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.4.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s3
+    - esp32c6
+    version: 0.10.0
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
   espressif/mdns:
     component_hash: e81ca7a7f53ea34e78274df054da692c272e1315572876b237b1748e267c013b
     dependencies:
@@ -34,9 +58,11 @@ dependencies:
       type: service
     version: 1.22.3
 direct_dependencies:
+- derdeno/pandacore
+- espressif/cjson
 - espressif/mdns
 - espressif/mqtt
 - joltwallet/littlefs
-manifest_hash: c0462123ea8a0488821006a48b539c0c2eecb8754a0b39c985482733817a6697
+manifest_hash: 3057c0d8555c55321ebe7e659aec333f8a03eb9878ccd83ed45f338df7712b22
 target: esp32s3
 version: 3.0.0

@@ -46,6 +46,7 @@ public:
         finish();
         return Result::Unavailable;
     }
+    bool inProgress() const { return active.load(); }
     void finish() { active = false; }
 };
 
@@ -64,9 +65,11 @@ struct Upload {
         if (length <= chunk || !reader.receive(data, chunk) || !parse(type, {data, 1024}))
             return UploadResult::Invalid;
         total = length - body - trailer.size();
-        if (total < chunk || total > slotSize + 2) return UploadResult::Invalid;
-        // The browser may omit the last CRLF after the closing delimiter.
-        size = total - 2;
+        // ESP app images end on a 16-byte boundary. The last CRLF belongs to multipart.
+        const size_t padding = total % 16;
+        if (total < chunk || total > slotSize + 2 || (padding && padding != 2))
+            return UploadResult::Invalid;
+        size = total - padding;
         return reserve() ? UploadResult::Success : UploadResult::Busy;
     }
 

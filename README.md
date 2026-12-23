@@ -55,7 +55,11 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-Choose **one** file for your HW-2 board from the [release downloads](https://github.com/derDeno/PandaGarage/releases).
+On PandaGarage 2.1 or later, **Settings → Update → GitHub firmware** offers
+compatible stable releases. Wait until the door is stationary and select
+**Update** to download and install the firmware on the board.
+
+For a manual installation, choose **one** file for your HW-2 board from the [release downloads](https://github.com/derDeno/PandaGarage/releases).
 
 | Situation | File | How to install |
 | --- | --- | --- |
@@ -89,9 +93,9 @@ and checksums before publishing. Merging a pull request does not start a release
 
 Edit the UTF-8 files in `data/`. Each page shares `assets/js/app.js` and `assets/css/ui.css`. The dashboard uses `/api/events` for live changes and `/api/status` for snapshots. Language files live in `assets/js/i18n/`.
 
-Run `pio run -e HW-2-IDF` after editing the UI. The build compresses each
-asset with `embed_ui.py` and embeds it in the application. The firmware
-serves these files at their original URLs.
+Run `pio run -e HW-2-IDF` after editing the UI. The build stages the files
+with `embed_ui.py` and packs them into the application with PandaCore.
+The firmware serves these files at their original URLs.
 
 Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Node is only needed for browser tests.
 
