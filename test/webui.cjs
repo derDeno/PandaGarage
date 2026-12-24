@@ -112,6 +112,25 @@ async function test() {
                 .map(animation => animation.finished)));
             await page.screenshot({path:path.join(process.env.PG_SHOTS, name + ".png"),fullPage:true});
         }
+        const releaseUrl = "https://api.github.com/repos/derDeno/PandaGarage/releases/latest";
+        const asset = name => ({name, state:"uploaded", size:1024});
+        const release = {tag_name:"v2.1.2", assets:[
+            asset("pandagarage-v2.1.2-full.bin"), asset("pandagarage-v2.1.3-ota.bin")
+        ]};
+        const mockRelease = route => route.fulfill({json:release, headers:{"Access-Control-Allow-Origin":"*"}});
+        await page.route(releaseUrl, mockRelease);
+        fixtures.status.version_fw = "2.1.1";
+        await open("/");
+        await page.waitForFunction(() => localStorage.getItem("otaRelease") === "");
+        assert(await page.locator("#alert-update").isHidden());
+        release.assets.push(asset("pandagarage-v2.1.2-ota.bin"));
+        await page.evaluate(() => localStorage.removeItem("otaRelease"));
+        await open("/");
+        await page.waitForSelector("#alert-update");
+        await page.unroute(releaseUrl, mockRelease);
+        await page.evaluate(() => localStorage.removeItem("otaRelease"));
+        delete fixtures.status.version_fw;
+
         // Hold the response until the placeholder has actually been painted.
         const request = new Promise(resolve => page.route("**/api/settings/device", resolve, {times:1}));
         await page.goto("/settings/device");

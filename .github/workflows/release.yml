@@ -65,8 +65,8 @@ jobs:
           pio run -e HW-2-IDF
           python release.py
           (cd release-assets && sha256sum --check SHA256SUMS.txt)
-          cmp .pio/build/HW-2-IDF/firmware.bin "release-assets/PandaGarage-HW-2-firmware-$VERSION.bin"
-          test "$(stat -c %s "release-assets/PandaGarage-HW-2-full-$VERSION.bin")" -eq 8388608
+          cmp .pio/build/HW-2-IDF/firmware.bin "release-assets/pandagarage-v${VERSION}-ota.bin"
+          test "$(stat -c %s "release-assets/pandagarage-v${VERSION}-full.bin")" -eq 8388608
           images=(release-assets/*.bin)
           test "${#images[@]}" -eq 2
       - name: Prepare draft
@@ -76,12 +76,9 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          notes=(--notes "On a board with the embedded WebUI, open Settings → Update to install compatible releases from GitHub or upload PandaGarage-HW-2-firmware-$VERSION.bin. First installation or migration from the old layout requires PandaGarage-HW-2-full-$VERSION.bin over USB and erases settings and logs.")
-          if [[ "$VERSION" == 2.0.0 ]]; then
-            notes=(--notes-file RELEASE-2.0.md)
-          fi
+          notes=(--notes "For a web update, upload pandagarage-v${VERSION}-ota.bin in Settings → Update. Use this manual upload once when upgrading from a native 2.1.0 or 2.1.1 release. First installation or migration from the old layout requires pandagarage-v${VERSION}-full.bin over USB and erases settings and logs.")
           gh release create "$VERSION" --draft --target "$(git rev-parse HEAD)" \
             --title "PandaGarage $VERSION" "${notes[@]}" \
-            "release-assets/PandaGarage-HW-2-firmware-$VERSION.bin" \
-            "release-assets/PandaGarage-HW-2-full-$VERSION.bin" \
+            "release-assets/pandagarage-v${VERSION}-ota.bin" \
+            "release-assets/pandagarage-v${VERSION}-full.bin" \
             release-assets/{PandaGarage-LICENSE,PandaHCP-LICENSE,THIRD-PARTY-NOTICES,SHA256SUMS}.txt

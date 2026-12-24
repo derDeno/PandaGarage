@@ -623,7 +623,7 @@ UploadGate uploadGate;
 SemaphoreHandle_t handlerLock;
 std::optional<UploadDeadline> githubDeadline;
 pandacore::github_ota::HttpUpdates githubUpdates(
-    {release::repository, "", release::firmwareAsset}, [] {
+    {release::repository, release::assetPrefix}, [] {
         pandacore::ota::Policy options;
         options.allow_boot_mismatch = true;
         options.prepare = [](const esp_app_desc_t &, void *) -> esp_err_t {

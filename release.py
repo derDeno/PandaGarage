@@ -89,14 +89,18 @@ def validate_factory(image, app, version):
     validate_layout(image[0x8000:0x9000])
 
 
+def image_names(version):
+    return f"pandagarage-v{version}-ota.bin", f"pandagarage-v{version}-full.bin"
+
+
 def package(project, result):
     out = project / ".pio/build" / TARGET
     version = validate_build(out, project / "data")
     for image in ("bootloader.bin", "firmware.bin"):
         subprocess.run([sys.executable, project / "build_paths.py", out / image], check=True)
     result.mkdir(parents=True, exist_ok=False)
-    ota = result / f"PandaGarage-HW-2-firmware-{version}.bin"
-    full = result / f"PandaGarage-HW-2-full-{version}.bin"
+    ota_name, full_name = image_names(version)
+    ota, full = result / ota_name, result / full_name
     shutil.copyfile(out / "firmware.bin", ota)
     parts = [arg for offset, name in PARTS for arg in (hex(offset), out / name)]
     subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32s3", "merge_bin",
