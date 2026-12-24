@@ -30,6 +30,7 @@
 #include <lwip/sockets.h>
 #include <mdns.h>
 #include <string>
+#include <utility>
 
 namespace {
 httpd_handle_t server;
@@ -852,6 +853,11 @@ esp_err_t route(Request req) {
     return result;
 }
 } // namespace
+
+release::Status release::updateStatus() {
+    auto status = githubUpdates.update_status();
+    return {std::move(status.latest_version), status.installing};
+}
 
 bool beginUpdate(const UploadDeadline &deadline) {
     // Wait for existing file users without queuing a callback that could run

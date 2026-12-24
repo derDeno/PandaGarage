@@ -5,6 +5,7 @@
 #include "home_assistant.h"
 #include <atomic>
 #include <cmath>
+#include <ctime>
 #include <esp_log.h>
 #include "pandacore/mqtt.hpp"
 #include <freertos/queue.h>
@@ -41,26 +42,25 @@ bool changed(policy::Retained &cache, const char *path, const char *value, bool 
     return cache.update(value, first, [&](const char *v) { return publish(base + path, v, qos); });
 }
 
-bool discover(const ha::Entity &entity) {
-    const auto id = entity.id;
+bool discover(const ha::Entity &entity, const pandacore::discovery::DeviceInfo &device) {
+    const auto topic = ha::discoveryTopic(settings.name, entity);
+    if (!strcmp(entity.id, "update")) {
+        const auto payload = ha::firmwareDiscovery(entity, settings.name, base, device);
+        return !payload.empty() && publish(topic, payload.c_str());
+    }
     JsonDocument doc;
     ha::describe(doc, entity, settings.name, base);
-    if (!strcmp(id, "cover")) {
-        doc["dev"]["mf"] = "DNO Labs";
-        doc["dev"]["mdl"] = "PandaGarage Controller";
-        doc["dev"]["sw"] = firmwareVersion();
-        doc["dev"]["hw"] = settings.hardware;
-        doc["dev"]["sn"] = settings.serial;
-        esp_netif_ip_info_t info{};
-        if (esp_netif_get_ip_info(station, &info) == ESP_OK) {
-            char address[40];
-            snprintf(address, sizeof(address), "http://" IPSTR "/settings", IP2STR(&info.ip));
-            doc["dev"]["cu"] = address;
-        }
+    if (!strcmp(entity.id, "cover")) {
+        auto info = doc["dev"].as<JsonObject>();
+        info["mf"] = device.manufacturer;
+        info["mdl"] = device.model;
+        info["sw"] = device.sw_version;
+        info["hw"] = device.hw_version;
+        info["sn"] = device.serial_number;
+        if (!device.configuration_url.empty()) info["cu"] = device.configuration_url;
     }
-    static std::string payload;
-    return !doc.overflowed() && serializeJson(doc, payload) &&
-           publish(ha::discoveryTopic(settings.name, entity), payload.c_str());
+    std::string payload;
+    return !doc.overflowed() && serializeJson(doc, payload) && publish(topic, payload.c_str());
 }
 
 bool discoverAll(ha::Discovery &sent) {
@@ -71,7 +71,7 @@ bool discoverAll(ha::Discovery &sent) {
         {"button", "half", "Half Position"},
         {"button", "toggle", "Toggle Door"},
         {"button", "restart", "Restart", nullptr, "restart"},
-        {"update", "update", "Firmware Update", nullptr, "firmware"},
+        {"update", "update", "Firmware Update"},
         {"sensor", "latest_log", "Latest Log Entry"},
         {"binary_sensor", "drive_hint", "Drive Hint"},
         {"sensor", "temp", "Temperature", settings.tempUnit ? "°F" : "°C", "temperature"},
@@ -87,11 +87,18 @@ bool discoverAll(ha::Discovery &sent) {
         {"sensor", "tvoc", "TVOC", "ppb"},
     };
     static_assert(std::size(entities) + 6 <= 32);
+    char url[sizeof("http://255.255.255.255/settings")]{};
+    esp_netif_ip_info_t info{};
+    if (station && esp_netif_get_ip_info(station, &info) == ESP_OK && info.ip.addr)
+        snprintf(url, sizeof(url), "http://" IPSTR "/settings", IP2STR(&info.ip));
+    const pandacore::discovery::DeviceInfo device{
+        "DNO Labs", "PandaGarage Controller", settings.serial, firmwareVersion(), settings.hardware, url
+    };
     bool ok = true;
     unsigned index = 0;
     for (const auto &entity : entities) {
         if (ha::enabled(entity.id, settings.external)) {
-            ok &= sent.attempt(index++, [&] { return discover(entity); });
+            ok &= sent.attempt(index++, [&] { return discover(entity, device); });
         } else {
             // Clear retained values and discovery for previously configured accessories.
             const auto path = base + "/" + entity.id;
@@ -337,21 +344,26 @@ static bool publishDoor(bool first) {
     return ok;
 }
 
+static void publishFirmware(bool first) {
+    static release::Status status, sent;
+    static int sentPercent = -2;
+    if (!busy() && networkOnline() && std::time(nullptr) >= 1700000000) status = release::updateStatus();
+    const int percent = progress.load();
+    if (first) sentPercent = -2;
+    if (percent == sentPercent && status.installing == sent.installing &&
+        status.latestVersion == sent.latestVersion) return;
+    const auto payload = status.payload(firmwareVersion(), percent);
+    if (publish(base + "/update/state", payload.c_str())) {
+        sent = status;
+        sentPercent = percent;
+    }
+}
+
 // Only this task writes the retained-state caches.
 static void pollMqtt(bool first) {
     static policy::Retained online;
     changed(online, "/status", "online", first, 1);
-    static release::Tag latest;
-    static int sentPercent = -2;
-    const int percent = progress.load();
-    if (release::take(latest) || first || percent != sentPercent) {
-        JsonDocument state;
-        release::describe(state, firmwareVersion(), latest, percent);
-        static std::string payload;
-        bool ok = !state.overflowed() && serializeJson(state, payload) &&
-                  publish(base + "/update/state", payload.c_str());
-        sentPercent = ok ? percent : -2;
-    }
+    publishFirmware(first);
     publishLog(first);
     static TickType_t last = 0;
     const auto now = xTaskGetTickCount();

@@ -1,5 +1,8 @@
 name: HW-2 embedded firmware
 on:
+  pull_request:
+    branches: [main]
+    types: [closed]
   workflow_dispatch:
     inputs:
       version:
@@ -13,32 +16,49 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.merged == true &&
+        github.event.pull_request.head.ref == 'dev' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Check firmware version, tags and existing drafts
+      - name: Resolve firmware version and check existing releases
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          grep -Fxq "set(PROJECT_VER \"$VERSION\")" CMakeLists.txt
-          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq -- "$VERSION" <<< "$tags"$'\n'"$releases"; then
-            echo "Tag, draft or release $VERSION already exists." >&2
+          version=$(sed -nE 's/^set\(PROJECT_VER "([0-9]+\.[0-9]+\.[0-9]+)"\)$/\1/p' CMakeLists.txt)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected exactly one stable PROJECT_VER in CMakeLists.txt." >&2
             exit 1
           fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$REQUESTED_VERSION" != "$version" ]]; then
+            echo "Requested version must match PROJECT_VER ($version)." >&2
+            exit 1
+          fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$version" <<< "$tags"$'\n'"$releases"; then
+            echo "Tag, draft or release $version already exists."
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+            exit 0
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Build the ESP-IDF firmware and verify USB and OTA images
+        if: steps.release.outputs.version != ''
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           python -m pip install platformio==6.2.0 esptool==4.7.0
@@ -50,16 +70,17 @@ jobs:
           images=(release-assets/*.bin)
           test "${#images[@]}" -eq 2
       - name: Prepare draft
+        if: steps.release.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
           notes=(--notes "On a board with the embedded WebUI, open Settings → Update to install compatible releases from GitHub or upload PandaGarage-HW-2-firmware-$VERSION.bin. First installation or migration from the old layout requires PandaGarage-HW-2-full-$VERSION.bin over USB and erases settings and logs.")
           if [[ "$VERSION" == 2.0.0 ]]; then
             notes=(--notes-file RELEASE-2.0.md)
           fi
-          gh release create "$VERSION" --draft --target "$GITHUB_SHA" \
+          gh release create "$VERSION" --draft --target "$(git rev-parse HEAD)" \
             --title "PandaGarage $VERSION" "${notes[@]}" \
             "release-assets/PandaGarage-HW-2-firmware-$VERSION.bin" \
             "release-assets/PandaGarage-HW-2-full-$VERSION.bin" \

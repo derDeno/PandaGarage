@@ -6,9 +6,9 @@
 #include "wifi_settings.h"
 #include <driver/gpio.h>
 #include "pandacore/ota.hpp"
+#include "pandacore/pcb_identity.hpp"
 #include <esp_task_wdt.h>
 #include <atomic>
-#include <esp_efuse.h>
 #include <esp_random.h>
 #include <bootloader_random.h>
 #include <algorithm>
@@ -93,14 +93,10 @@ static bool loadSettings() {
     Store security("security"), wifi("wifi"), device("deviceSettings"), ha("haSettings");
     if (!security.readable() || !wifi.readable() || !device.readable()) return false;
     auto &s = settings;
-    char identity[18]{};
-    if (esp_efuse_read_block(EFUSE_BLK3, identity, 0, 136) == ESP_OK) {
-        if (auto *separator = strchr(identity, '|')) {
-            *separator++ = 0;
-            strlcpy(s.serial, identity, sizeof(s.serial));
-            strlcpy(s.hardware, separator, sizeof(s.hardware));
-        }
-    }
+    if (const char *serial = pandacore::pcb_serial(); *serial)
+        strlcpy(s.serial, serial, sizeof(s.serial));
+    if (const char *hardware = pandacore::pcb_hw(); *hardware)
+        strlcpy(s.hardware, hardware, sizeof(s.hardware));
     const auto provisioned = security.byte("setupDone");
     const auto savedNetwork = wifi.byte("set");
     const auto setup = credentials::setupState(provisioned, savedNetwork, security.byte("setupPending"));

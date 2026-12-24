@@ -85,9 +85,10 @@ The build links `prebuilt/libPandaHCP.a`. The packaging script checks the
 application, embedded assets and 8 MiB layout, then creates `release-assets/`
 with the OTA and USB images, licenses, third-party notices and SHA-256 checksums.
 
-Maintainers can run **Actions → HW-2 embedded firmware → Run workflow** on
-`main` using the exact `PROJECT_VER` from `CMakeLists.txt`. Review the draft
-and checksums before publishing. Merging a pull request does not start a release.
+Merging a pull request from this repository's `dev` into `main` creates
+a release draft for `PROJECT_VER` from `CMakeLists.txt` if that version is new.
+Maintainers can also run **Actions → HW-2 embedded firmware → Run workflow**
+on `main` with that exact version. Review the draft and checksums before publishing.
 
 ## WebUI development
 
