@@ -194,17 +194,21 @@ ready.then(ok => {
         if (!version || checked) return;
         checked = true;
         try {
-            let latest = storage.get("release");
-            if (!latest || Date.now() - Number(storage.get("releaseCheck")) > 86400000) {
+            let latest = storage.get("otaRelease");
+            if (latest === null || Date.now() - Number(storage.get("otaReleaseCheck")) > 86400000) {
                 const data = JSON.parse(await request("https://api.github.com/repos/derDeno/PandaGarage/releases/latest", {}, 4000));
-                latest = data.tag_name.replace(/^v/, "");
-                storage.set("release", latest);
-                storage.set("releaseCheck", Date.now());
+                const tag = /^v?(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1];
+                const available = tag && !data.draft && !data.prerelease && Array.isArray(data.assets) &&
+                    data.assets.some(asset => asset?.name === `pandagarage-v${tag}-ota.bin` &&
+                        asset.state === "uploaded" && asset.size > 0);
+                latest = available ? tag : "";
+                storage.set("otaRelease", latest);
+                storage.set("otaReleaseCheck", Date.now());
             }
-            const [a, pre] = latest.split("-");
+            if (!latest) return;
             const [b, oldPre] = version.replace(/^v/, "").split("-");
-            const order = a.localeCompare(b, "en", {numeric:true});
-            $("alert-update").hidden = !(order > 0 || (!order && oldPre && (!pre || pre > oldPre)));
+            const order = latest.localeCompare(b, "en", {numeric:true});
+            $("alert-update").hidden = !(order > 0 || (!order && oldPre));
         } catch { /* Local control remains available without internet. */ }
     }
     connect();

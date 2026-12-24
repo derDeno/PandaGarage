@@ -55,16 +55,17 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-On PandaGarage 2.1 or later, **Settings → Update → GitHub firmware** offers
+On PandaGarage 2.1.2 or later, **Settings → Update → GitHub firmware** offers
 compatible stable releases. Wait until the door is stationary and select
 **Update** to download and install the firmware on the board.
+To upgrade from native firmware 2.1.0 or 2.1.1, upload the OTA file manually once.
 
 For a manual installation, choose **one** file for your HW-2 board from the [release downloads](https://github.com/derDeno/PandaGarage/releases).
 
 | Situation | File | How to install |
 | --- | --- | --- |
-| First installation or migration from the old layout | `PandaGarage-HW-2-full-<version>.bin` | [Full USB installation](https://derdeno.github.io/PandaGarage/getting-started/preparation/installation/) at offset `0x0`. This replaces the partition table and all device data. |
-| Update on the new layout | `PandaGarage-HW-2-firmware-<version>.bin` | Open **Settings → Update → Firmware (.bin)** and upload this file once. |
+| First installation or migration from the old layout | `pandagarage-v<version>-full.bin` | [Full USB installation](https://derdeno.github.io/PandaGarage/getting-started/preparation/installation/) at offset `0x0`. This replaces the partition table and all device data. |
+| Update on the new layout | `pandagarage-v<version>-ota.bin` | Open **Settings → Update → Firmware (.bin)** and upload this file. |
 
 The firmware includes the WebUI, setup wizard and translations. The two
 3520 KiB OTA slots each hold a complete application. The 1 MiB LittleFS
