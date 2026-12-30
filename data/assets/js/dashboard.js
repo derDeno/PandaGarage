@@ -189,27 +189,16 @@ ready.then(ok => {
     window.addEventListener("pagehide", disconnect);
     window.addEventListener("pageshow", event => { if (event.persisted) connect(); });
 
-    let checked = false;
+    let nextCheck = 0;
     async function checkUpdate(version) {
-        if (!version || checked) return;
-        checked = true;
+        if (!version || Date.now() < nextCheck) return;
+        nextCheck = Date.now() + 600000;
         try {
-            let latest = storage.get("otaRelease");
-            if (latest === null || Date.now() - Number(storage.get("otaReleaseCheck")) > 86400000) {
-                const data = JSON.parse(await request("https://api.github.com/repos/derDeno/PandaGarage/releases/latest", {}, 4000));
-                const tag = /^v?(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1];
-                const available = tag && !data.draft && !data.prerelease && Array.isArray(data.assets) &&
-                    data.assets.some(asset => asset?.name === `pandagarage-v${tag}-ota.bin` &&
-                        asset.state === "uploaded" && asset.size > 0);
-                latest = available ? tag : "";
-                storage.set("otaRelease", latest);
-                storage.set("otaReleaseCheck", Date.now());
-            }
-            if (!latest) return;
-            const [b, oldPre] = version.replace(/^v/, "").split("-");
-            const order = latest.localeCompare(b, "en", {numeric:true});
-            $("alert-update").hidden = !(order > 0 || (!order && oldPre));
-        } catch { /* Local control remains available without internet. */ }
+            const result = await PandaOta.check(githubStatus);
+            $("alert-update").hidden = !PandaOta.hasOffer(result) || result.reinstall === true;
+            if (["checking", "awaiting_clock", "check_failed"].includes(result.state))
+                nextCheck = Date.now() + 30000;
+        } catch { /* Offline operation and older devices remain usable. */ }
     }
     connect();
 });

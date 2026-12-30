@@ -277,8 +277,25 @@ UploadResult installUpload(httpd_req_t *req, void (*progress)(int)) {
                stream.upload.complete({tail, length}) && stream.deadline.canStart()
                ? ESP_OK : ESP_ERR_INVALID_STATE;
     };
-    const bool success = pandacore::ota::install(read, &stream, upload.size, policy) == ESP_OK;
+    const auto result = pandacore::ota::install_detailed(read, &stream, upload.size, policy);
+    const bool success = result.error == ESP_OK;
     progress(success ? 100 : -1);
     finishMaintenance(success);
-    return success ? UploadResult::Success : UploadResult::Invalid;
+    using Failure = pandacore::ota::InstallFailure;
+    switch (result.failure) {
+        case Failure::none: return success ? UploadResult::Success : UploadResult::Invalid;
+        case Failure::busy:
+        case Failure::prepare: return UploadResult::Busy;
+        case Failure::invalid_size: return UploadResult::Size;
+        case Failure::incomplete_upload: return UploadResult::Incomplete;
+        case Failure::wrong_project:
+        case Failure::wrong_version: return UploadResult::WrongImage;
+        case Failure::begin:
+        case Failure::write: return UploadResult::Flash;
+        case Failure::validate: return UploadResult::Validation;
+        case Failure::no_target:
+        case Failure::boot_pending:
+        case Failure::select: return UploadResult::Boot;
+        default: return UploadResult::Invalid;
+    }
 }

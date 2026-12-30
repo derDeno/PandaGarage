@@ -67,7 +67,8 @@ window.addEventListener("storage", event => {
 });
 
 let strings = {};
-const t = key => strings[key] ?? key;
+let catalog;
+const t = key => catalog ? catalog.translate(key) : strings[key] ?? key;
 function translate() {
     document.querySelectorAll("[i18n]").forEach(node => node.textContent = t(node.getAttribute("i18n")));
     document.querySelectorAll("[data-label]").forEach(node => node.setAttribute("aria-label", t(node.dataset.label)));
@@ -115,7 +116,11 @@ async function upload(url, body, headers, timeout, progress) {
         xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(Error(url));
         xhr.send(body);
     });
-    checkResponse(url, xhr.status, xhr.getResponseHeader("X-Reset-Pending"));
+    try { checkResponse(url, xhr.status, xhr.getResponseHeader("X-Reset-Pending")); }
+    catch (error) {
+        try { error.reason = JSON.parse(xhr.responseText).error; } catch {}
+        throw error;
+    }
     return xhr.responseText;
 }
 
@@ -142,12 +147,63 @@ async function getData(path, timeout) {
 }
 
 let language;
-async function loadLanguage(code) {
-    strings = JSON.parse(await request("/assets/js/i18n/" + code + ".json"));
-    language = document.documentElement.lang = code;
-    translate();
-    $("language").value = code;
-    $("locale").textContent = code.toUpperCase();
+async function setupLanguage() {
+    const select = $("language");
+    const saved = storage.get("lang");
+    const loaded = new Map();
+    const load = async code => {
+        const dict = JSON.parse(await request("/assets/js/i18n/" + code + ".json"));
+        loaded.set(code, dict);
+        return dict;
+    };
+    function apply(code) {
+        language = code;
+        strings = loaded.get(code) || {};
+        $("locale").textContent = code.toUpperCase();
+        translate();
+    }
+    function changed(code) {
+        apply(code);
+        storage.set("lang", code);
+        if (page === "info" || page === "logs") location.reload();
+        else document.dispatchEvent(new Event("translated"));
+    }
+    if (window.createPandaCoreI18n) {
+        // Preserve the language set by older firmware, device settings and restore.
+        if (Object.hasOwn(languages, saved)) storage.set("pandacore.language", saved);
+        catalog = createPandaCoreI18n(select, load);
+        await catalog.ready;
+        if (!loaded.has(select.value)) throw Error("No language catalog");
+        apply(select.value);
+        // PandaCore sets lang after the new catalog has loaded.
+        new MutationObserver(() => changed(select.value))
+            .observe(document.documentElement, {attributes:true, attributeFilter:["lang"]});
+        return;
+    }
+    // Legacy standalone pages can run without the ESP-IDF component.
+    async function choose(code) {
+        await load(code);
+        select.value = document.documentElement.lang = code;
+    }
+    const code = saved || navigator.language.split("-")[0];
+    await choose(Object.hasOwn(languages, code) ? code : "en").catch(() => choose("en"));
+    apply(select.value);
+    select.onchange = async () => {
+        select.disabled = true;
+        try { await choose(select.value); changed(select.value); }
+        catch (error) { select.value = language; failed(error); }
+        finally { select.disabled = false; }
+    };
+}
+
+function githubStatus(force = false) {
+    return getData(force ? "ota/github?refresh=1" : "ota/github");
+}
+
+async function revoke(token) {
+    if (token?.startsWith("Bearer ")) {
+        await request("/api/logout", {method:"POST", headers:{Authorization:token}}, 4000);
+    }
 }
 
 function notice(message = "", error = false) {
@@ -237,19 +293,6 @@ function header() {
     for (const select of document.querySelectorAll("#language,select[name=lang]")) {
         for (const [code, label] of Object.entries(languages)) select.add(new Option(label, code));
     }
-    $("language").onchange = async event => {
-        const code = event.target.value;
-        event.target.disabled = true;
-        try {
-            await loadLanguage(code);
-            storage.set("lang", code);
-            if (page === "info" || page === "logs") location.reload();
-            else document.dispatchEvent(new Event("translated"));
-        } catch (error) {
-            event.target.value = language;
-            failed(error);
-        } finally { event.target.disabled = false; }
-    };
     document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
     document.querySelectorAll("input[type=password]").forEach(input => {
         const button = document.createElement("button");
@@ -276,13 +319,13 @@ function header() {
 async function start() {
     page = location.pathname === "/captive/restore" ? "captive" : document.body.dataset.page;
     header();
-    const code = storage.get("lang") || navigator.language.split("-")[0];
-    const translation = loadLanguage(Object.keys(languages).includes(code) ? code : "en").catch(() => loadLanguage("en"));
+    const translation = setupLanguage();
+    // Require one new sign-in after migrating a persistent browser credential.
+    if (window.createPandaCoreI18n && /^[a-f0-9]{64}$/i.test(storage.get("token"))) storage.clearAuth();
     const publicPage = ["auth", "captive", "404"].includes(page);
-    const verify = !publicPage && (!storage.get("token") || Date.now() - Number(storage.get("lastAuthCheck")) > 300000);
+    const verify = !publicPage;
     try {
         await Promise.all([translation, verify && api("auth", null)]);
-        if (verify && storage.get("token")) storage.set("lastAuthCheck", Date.now());
         document.body.classList.remove("loading");
         if (page === "auth") {
             $("reason").hidden = !location.search;
@@ -290,8 +333,9 @@ async function start() {
                 event.preventDefault();
                 action($("btn-login"), async () => {
                     let result;
-                    try { result = JSON.parse(await api("auth", {pwd:$("auth_login").value})); }
+                    try { result = JSON.parse(await api("auth", {pwd:$("auth_login").value, session:"1"})); }
                     catch (error) {
+                        if (error.status === 429) return notice(t("session-limit"), true);
                         if (error.status !== 401) throw error;
                         $("auth_login").value = "";
                         $("reason").hidden = true;
@@ -299,7 +343,6 @@ async function start() {
                         return;
                     }
                     storage.set("token", result.token);
-                    storage.set("lastAuthCheck", Date.now());
                     if (storage.get("token") !== result.token) return notice(t("storage-error"), true);
                     const target = new URL(new URLSearchParams(location.search).get("r") || "/", location.origin);
                     location.replace(target.origin === location.origin ? target.href : "/");

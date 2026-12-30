@@ -80,11 +80,18 @@ bool matches(const char *token) {
     return diff == 0;
 }
 
-bool authorized(Request req) {
+pandacore::Sessions sessions;
+constexpr uint32_t sessionSeconds = 12 * 60 * 60;
+
+bool adminRequest(Request req) {
     char token[65];
-    return !settings.auth ||
-           (httpd_req_get_hdr_value_str(req, "Authorization", token, sizeof(token)) == ESP_OK &&
-            matches(token));
+    if (httpd_req_get_hdr_value_str(req, "Authorization", token, sizeof(token)) != ESP_OK) return false;
+    const string_view header(token);
+    return header.starts_with("Bearer ") ? sessions.valid(header.substr(7)) : matches(token);
+}
+
+bool authorized(Request req) {
+    return !settings.auth || adminRequest(req);
 }
 
 void describeDoor(JsonObject out, const PandaHCP::DoorState &door, HcpHint hint) {
@@ -238,6 +245,10 @@ void info(JsonObject out) {
     const auto system = pandacore::system_info();
     out["uptime"] = system.uptime_us / 1000;
     out["freeHeap"] = system.free_heap;
+    out["target"] = system.target;
+    out["idfVersion"] = system.idf_version;
+    out["bootId"] = system.boot_id;
+    out["minimumFreeHeap"] = system.minimum_free_heap;
     out["restartReason"] = restartReason();
     out["version_fw"] = firmwareVersion();
     out["sn"] = settings.serial;
@@ -299,10 +310,9 @@ esp_err_t backupRequest(Request req, string_view action) {
     const bool exporting = action == "export";
     if (req->method != HTTP_POST || (!exporting && action != "preview" && action != "restore"))
         return httpd_resp_send_404(req);
-    char type[40]{}, token[65]{};
+    char type[40]{};
     // Require an explicit admin login even on installations with the UI lock off.
-    const bool admin = settings.configured &&
-        httpd_req_get_hdr_value_str(req, "Authorization", token, sizeof(token)) == ESP_OK && matches(token);
+    const bool admin = settings.configured && adminRequest(req);
     if (!backup::permitted(settings.configured, settings.recovery,
                            !settings.configured && fromAccessPoint(req), admin, exporting) ||
         httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
@@ -351,6 +361,7 @@ esp_err_t backupRequest(Request req, string_view action) {
     uint8_t target = verify ? Store::active | backup::trial : slot;
     if (purge) target |= backup::purgeAccess;
     if (!activateBank(target)) return finishSave(req, false);
+    sessions.clear();
     const auto result = json(req, verify ? R"({"status":"trial"})" : R"({"status":"saved"})");
     finishMaintenance();
     return result;
@@ -457,7 +468,9 @@ esp_err_t configure(Request req, string_view path, const Form &form) {
         if (!claimMaintenance()) return maintenanceBusy(req);
         if (pwd && *pwd) db.set("adminPwd", token);
         if (auth) db.setByte("useAuth", boolean(auth));
-        return finishSave(req, db.commit());
+        const bool ok = db.commit();
+        if (ok) sessions.clear();
+        return finishSave(req, ok);
     }
     if (path == "ha") {
         if (!write) {
@@ -661,7 +674,14 @@ void uploadTask(void *) {
         if (result == UploadResult::Success) json(req, R"({"status":"restarting"})");
         else {
             if (result == UploadResult::Busy) maintenanceBusy(req);
-            else invalid(req);
+            else {
+                JsonDocument error;
+                error["status"] = "invalid";
+                error["error"] = uploadError(result);
+                std::string body;
+                serializeJson(error, body);
+                json(req, body.c_str(), "400 Bad Request");
+            }
             shutdown(httpd_req_to_sockfd(req), SHUT_RDWR);
         }
         httpd_req_async_handler_complete(req);
@@ -695,12 +715,19 @@ esp_err_t handleRequest(Request req) {
     const bool upload = write && path == "/api/ota/fw";
     const bool github = path == "/api/ota/github";
     const bool firmwareWrite = upload || (github && write);
+    if (settings.configured && write && path == "/api/logout" && !req->content_len) {
+        char token[65];
+        if (httpd_req_get_hdr_value_str(req, "Authorization", token, sizeof(token)) == ESP_OK &&
+            string_view(token).starts_with("Bearer ")) sessions.revoke(string_view(token).substr(7));
+        return json(req, R"({"status":"ok"})");
+    }
     if (github && req->method == HTTP_GET) {
         if (!settings.configured || !authorized(req)) return json(req, "{}", "403 Forbidden");
         if (resetPending()) httpd_resp_set_hdr(req, "X-Reset-Pending", "1");
         if (std::time(nullptr) < 1700000000) return json(req, R"({"state":"awaiting_clock"})");
         httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        return githubUpdates.status(req);
+        const bool refresh = string_view(req->uri) == "/api/ota/github?refresh=1";
+        return githubUpdates.status(req, refresh);
     }
     if (busy()) {
         auto result = json(req, "{}", "503 Service Unavailable");
@@ -810,7 +837,26 @@ esp_err_t handleRequest(Request req) {
             char hash[65];
             if (!hashPassword(pwd, hash) || !matches(hash))
                 return json(req, R"({"error":"invalid auth"})", "401 Unauthorized");
-            doc["token"] = hash;
+            if (const char *mode = form.get("session")) {
+                if (strcmp(mode, "1") && strcmp(mode, "temporary")) return invalid(req);
+                const bool temporary = !strcmp(mode, "temporary");
+                // Re-check the password for every backup, even with a valid session.
+                char current[65];
+                if (temporary && httpd_req_get_hdr_value_str(req, "Authorization", current, sizeof(current)) == ESP_OK &&
+                    string_view(current).starts_with("Bearer ") && sessions.valid(string_view(current).substr(7))) {
+                    doc["token"] = std::string(current);
+                    return reply(req, doc);
+                }
+                const uint32_t lifetime = temporary ? 60 : sessionSeconds;
+                pandacore::Sessions::Token token;
+                if (!sessions.issue(lifetime, token))
+                    return json(req, R"({"error":"session_limit"})", "429 Too Many Requests");
+                doc["token"] = std::string("Bearer ") + token;
+                doc["expiresIn"] = lifetime;
+            } else {
+                // Preserve the original token contract for existing API clients.
+                doc["token"] = std::string(hash);
+            }
         } else if (auth) doc["status"] = "ok";
         else return json(req, R"({"error":"invalid auth"})", "403 Forbidden");
         return reply(req, doc);
@@ -826,6 +872,7 @@ esp_err_t handleRequest(Request req) {
     if (write && path == "/api/reset") {
         if (!claimMaintenance(true)) return maintenanceBusy(req);
         const bool ok = factoryReset();
+        if (ok) sessions.clear();
         finishMaintenance(ok);
         return !ok && resetPending() ? pendingReset(req) : saved(req, ok);
     }

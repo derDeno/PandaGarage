@@ -49,7 +49,7 @@ bool discover(const ha::Entity &entity, const pandacore::discovery::DeviceInfo &
         return !payload.empty() && publish(topic, payload.c_str());
     }
     JsonDocument doc;
-    ha::describe(doc, entity, settings.name, base);
+    if (!ha::describe(doc, entity, settings.name, base)) return false;
     if (!strcmp(entity.id, "cover")) {
         auto info = doc["dev"].as<JsonObject>();
         info["mf"] = device.manufacturer;

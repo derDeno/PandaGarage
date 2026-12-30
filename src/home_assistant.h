@@ -196,53 +196,68 @@ inline std::string firmwareDiscovery(const Entity &entity, const char *device, c
     return payload;
 }
 
-inline void describe(JsonDocument &doc, const Entity &entity, const char *device, const std::string &base) {
+inline bool describe(JsonDocument &doc, const Entity &entity, const char *device, const std::string &base) {
+    namespace discovery = pandacore::discovery;
+    using Domain = discovery::Domain;
     const std::string_view id = entity.id, type = entity.type;
     const auto path = base + "/" + entity.id;
-    doc["name"] = entity.name;
-    doc["uniq_id"] = std::string(device) + "_" + entity.id;
-    doc["dev"]["name"] = device;
-    doc["dev"]["ids"][0] = device;
-    if (entity.unit) doc["unit_of_meas"] = entity.unit;
-    if (entity.deviceClass) doc["dev_cla"] = entity.deviceClass;
-
-    // Environmental sensors and firmware information remain available
-    // during a drive outage. Motion controls need both connections.
+    const auto unique = std::string(device) + "_" + entity.id;
+    const auto availability = base + "/status";
     const bool measurement = id == "temp" || id == "humidity" || id == "pressure" ||
                              id == "lux" || id == "co2" || id == "eco2" || id == "tvoc";
+    if (type == "cover" || type == "light") {
+        doc["name"] = entity.name;
+        doc["uniq_id"] = unique;
+        doc["dev"]["name"] = device;
+        doc["dev"]["ids"][0] = device;
+        if (entity.deviceClass) doc["dev_cla"] = entity.deviceClass;
+        doc["stat_t"] = path + "/state";
+        doc["cmd_t"] = path + (type == "light" ? "/switch" : "/set");
+        if (type == "cover") {
+            doc["position_topic"] = path + "/position";
+            doc["set_position_topic"] = path + "/position/set";
+            doc["payload_open"] = "open";
+            doc["payload_close"] = "close";
+            doc["payload_stop"] = "stop";
+        }
+    } else {
+        const auto domain = type == "button" ? Domain::button :
+                            type == "binary_sensor" ? Domain::binary_sensor : Domain::sensor;
+        const auto state = id == "latest_log" ? base + "/log/state" : path + "/state";
+        const auto command = path + "/set";
+        discovery::Entity entry{domain, device, device, entity.id, entity.name,
+                                type == "button" ? nullptr : state.c_str(), availability.c_str()};
+        entry.unique_id = unique.c_str();
+        entry.unit = entity.unit;
+        entry.device_class = entity.deviceClass;
+        entry.configuration = id == "restart";
+        if (type == "button") entry.command_topic = command.c_str();
+        if (id == "door_cycles" || id == "operating_hours") entry.state_class = "total_increasing";
+        if (id == "last_fault") entry.value_template = "{{ value_json.state }}";
+        discovery::Publication config;
+        if (!discovery::make(entry, config)) {
+            // As for firmware discovery, retain names from older installations.
+            entry.device_id = "pandagarage";
+            if (!discovery::make(entry, config)) return false;
+        }
+        if (deserializeJson(doc, config.json)) return false;
+        doc["device"]["identifiers"][0] = device;
+        if (id == "latest_log") {
+            doc["json_attributes_topic"] = base + "/log/attributes";
+            doc["icon"] = "mdi:text-box-outline";
+            doc["force_update"] = true;
+        }
+        if (id == "last_fault") doc["json_attributes_topic"] = state;
+        if (!measurement && type != "button") doc["entity_category"] = "diagnostic";
+    }
+    // Motion controls require both connections. Sensors have their own availability.
     if (measurement || type == "cover" || type == "light" || (type == "button" && id != "restart")) {
-        doc["availability"][0]["topic"] = base + "/status";
+        doc.remove("availability_topic");
+        doc["availability"][0]["topic"] = availability;
         doc["availability"][1]["topic"] = measurement ? path + "/availability" : base + "/drive/status";
         doc["availability_mode"] = "all";
-    } else doc["avty_t"] = base + "/status";
-    if (type != "button") doc["stat_t"] = path + "/state";
-    if (type == "cover" || type == "button" || type == "light")
-        doc["cmd_t"] = path + (type == "light" ? "/switch" : "/set");
-
-    if (id == "cover") {
-        doc["position_topic"] = path + "/position";
-        doc["set_position_topic"] = path + "/position/set";
-        doc["payload_open"] = "open";
-        doc["payload_close"] = "close";
-        doc["payload_stop"] = "stop";
-    } else if (id == "restart") {
-        doc["ent_cat"] = "config";
-    } else if (id == "latest_log") {
-        doc["stat_t"] = base + "/log/state";
-        doc["json_attr_t"] = base + "/log/attributes";
-        doc["icon"] = "mdi:text-box-outline";
-        doc["force_update"] = true;
-        doc["ent_cat"] = "diagnostic";
-    } else if (id == "last_fault") {
-        doc["val_tpl"] = "{{ value_json.state }}";
-        doc["json_attr_t"] = path + "/state";
-        doc["ent_cat"] = "diagnostic";
-    } else if (id == "door_cycles" || id == "operating_hours") {
-        doc["state_class"] = "total_increasing";
-        doc["ent_cat"] = "diagnostic";
-    } else if (id == "drive_hint" || id == "drive_model") {
-        doc["ent_cat"] = "diagnostic";
     }
+    return !doc.overflowed();
 }
 
 inline const char *faultDescription(uint8_t code) {

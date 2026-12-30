@@ -50,7 +50,19 @@ public:
     void finish() { active = false; }
 };
 
-enum class UploadResult { Invalid, Busy, Success };
+enum class UploadResult { Invalid, Busy, Success, Size, Incomplete, WrongImage, Flash, Validation, Boot };
+
+inline const char *uploadError(UploadResult result) {
+    switch (result) {
+        case UploadResult::Size: return "size";
+        case UploadResult::Incomplete: return "incomplete";
+        case UploadResult::WrongImage: return "image";
+        case UploadResult::Flash: return "flash";
+        case UploadResult::Validation: return "validation";
+        case UploadResult::Boot: return "boot";
+        default: return "format";
+    }
+}
 
 // The WebUI submits exactly one file. Keep both delimiters outside the image.
 struct Upload {
@@ -62,13 +74,14 @@ struct Upload {
     template<class Reader, class Reserve>
     UploadResult prepare(size_t length, std::string_view type, char (&data)[chunk],
                          Reader &reader, Reserve reserve) {
-        if (length <= chunk || !reader.receive(data, chunk) || !parse(type, {data, 1024}))
-            return UploadResult::Invalid;
+        if (length <= chunk || length > slotSize + 2 * chunk) return UploadResult::Size;
+        if (!reader.receive(data, chunk)) return UploadResult::Incomplete;
+        if (!parse(type, {data, 1024})) return UploadResult::Invalid;
         total = length - body - trailer.size();
         // ESP app images end on a 16-byte boundary. The last CRLF belongs to multipart.
         const size_t padding = total % 16;
-        if (total < chunk || total > slotSize + 2 || (padding && padding != 2))
-            return UploadResult::Invalid;
+        if (total < chunk || total > slotSize + 2) return UploadResult::Size;
+        if (padding && padding != 2) return UploadResult::Invalid;
         size = total - padding;
         return reserve() ? UploadResult::Success : UploadResult::Busy;
     }

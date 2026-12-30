@@ -11,7 +11,10 @@ async function deviceInfo() {
             {"device-name":data.name || data.hostname, hostname:data.mdnsHostname || data.hostname || null,
              "wifi-strength":data.rssi + " dBm", ip:data.ip, mac:data.mac,
              uptime, "local-time":date, "restart-reason":data.restartReason},
-            {"version-fw":data.version_fw, "version-hw":data.version_hw, serial:data.sn}
+            {"version-fw":data.version_fw, "version-hw":data.version_hw, serial:data.sn,
+             target:data.target, idf:data.idfVersion, "boot-id":data.bootId?.toString(),
+             heap:data.freeHeap != null ? data.freeHeap + " B" : undefined,
+             "min-heap":data.minimumFreeHeap != null ? data.minimumFreeHeap + " B" : undefined}
         ];
         for (const fields of groups) {
             const list = document.createElement("dl");

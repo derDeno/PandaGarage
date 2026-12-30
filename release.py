@@ -10,9 +10,9 @@ import subprocess
 import sys
 
 if __package__:
-    from .embed_ui import assets
+    from .embed_ui import assets, shared_assets
 else:
-    from embed_ui import assets
+    from embed_ui import assets, shared_assets
 
 TARGET = "HW-2-IDF"
 SLOT = 0x370000
@@ -51,11 +51,11 @@ def validate_build(out, data, webroot=None):
         raise ValueError("Unexpected controller library")
     if "libderdeno__pandacore.a(" not in link:
         raise ValueError("Expected the PandaCore ESP-IDF component")
-    files = list(assets(data))
+    files = [*assets(data), *shared_assets(out.parents[2])]
     if not files:
         raise ValueError("Missing embedded WebUI")
     for url, _, blob in files:
-        if blob not in app or gzip.decompress(blob).decode("utf-8") != (data / url[1:]).read_text(encoding="utf-8"):
+        if blob not in app:
             raise ValueError(f"Missing or stale WebUI asset: {url}")
         if webroot:
             target = webroot / (url[1:] + ".gz")
@@ -127,6 +127,11 @@ def package(project, result):
         raise ValueError("Missing WebUI crypto notices")
     texts = [name + "\n" + path.read_text(encoding="utf-8") for name, path in licenses.items()]
     texts.append(notice[3:].strip() + "\n")
+    renderer = components / "derdeno__pandacore/web/shared/release-notes.js"
+    markdown, end, _ = renderer.read_text(encoding="utf-8").partition("*/")
+    if not end or not markdown.startswith("/*! markdown-it"):
+        raise ValueError("Missing Markdown renderer notice")
+    texts.append(markdown[3:].strip() + "\n")
     (result / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(texts), encoding="utf-8", newline="\n")
     sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
                    for p in sorted(result.iterdir()))
