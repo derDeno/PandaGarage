@@ -6,7 +6,10 @@
   <title>PandaGarage</title>
   <link rel="icon" href="/assets/img/icon.svg">
   <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/shared/i18n.js"></script>
   <script src="/assets/js/app.js"></script>
+  <script defer src="/shared/release-notes.js"></script>
+  <script defer src="/shared/ota.js"></script>
   <script defer src="/assets/js/settings.js"></script>
 </head>
 <body class="loading" data-page="update">
@@ -14,11 +17,7 @@
 <a class="back" data-icon="back" href="/settings"><span i18n="nav-settings"></span></a>
 <h1 i18n="title-update"></h1>
 <div class="stack">
-  <section id="github-update" class="panel" hidden>
-    <h2 i18n="ota-github"></h2>
-    <p id="github-update-status" role="status"></p>
-    <button id="github-install" class="primary" type="button" disabled></button>
-  </section>
+  <div id="firmware-update" hidden></div>
   <form class="panel stack" data-type="fw">
     <label class="field"><span i18n="input-ota-firmware"></span><input name="file" type="file" accept=".bin" required></label>
     <button class="primary" i18n="btn-update" disabled></button>

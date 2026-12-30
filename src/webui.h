@@ -52,6 +52,7 @@ inline bool complete(uint32_t (*crc)(uint32_t, const uint8_t *, uint32_t)) {
     for (auto path : {"/", "/auth", "/captive", "/info", "/logs", "/settings", "/settings/update",
                       "/settings/backup", "/assets/js/backup.js", "/assets/js/backup-worker.js",
                       "/settings/wifi", "/settings/ha", "/settings/device", "/settings/security",
+                      "/shared/i18n.js", "/shared/release-notes.js", "/shared/ota.js", "/shared/ota.css",
                       "/assets/css/ui.css", "/assets/js/app.js", "/assets/js/captive.js",
                       "/assets/js/dashboard.js", "/assets/js/settings.js", "/assets/js/hcp.js",
                       "/assets/js/i18n/en.json", "/assets/js/i18n/de.json", "/assets/js/i18n/es.json",
@@ -111,6 +112,6 @@ inline Page route(bool configured, bool ready, std::string_view path) {
     if (path == "/recovery") return Page::SetupRedirect;
     if (path == "/captive/recovery") return Page::Recovery;
     if (path == "/captive" || path == "/captive.html" || path == "/captive/restore") return ready ? Page::Asset : Page::Recovery;
-    return path.substr(0, 8) == "/assets/" ? Page::Asset : Page::Redirect;
+    return path == "/shared/i18n.js" || path.substr(0, 8) == "/assets/" ? Page::Asset : Page::Redirect;
 }
 } // namespace webui

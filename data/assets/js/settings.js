@@ -139,12 +139,11 @@ function setupOta() {
     const dialog = $("update-dialog"), close = $("update-close"), message = $("update-message");
     const uploadBar = $("upload-progress"), installBar = $("install-progress");
     const status = $("install-status");
-    const github = $("github-update"), githubStatus = $("github-update-status"), githubInstall = $("github-install");
-    let offer;
+    let card;
 
     function startDialog(fromGithub) {
         forms.forEach(form => [...form.elements].forEach(field => field.disabled = true));
-        githubInstall.disabled = true;
+        card?.setBusy(true);
         notice();
         close.hidden = true;
         $("upload-label").hidden = uploadBar.hidden = fromGithub;
@@ -157,53 +156,15 @@ function setupOta() {
         dialog.showModal();
     }
 
-    async function githubState(result, pending, timeout) {
-        const deadline = Date.now() + timeout;
-        while (pending.includes(result.state) && Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 750));
-            result = await getData("ota/github");
-        }
-        return result;
+    function updateError(error) {
+        if (error.status === 423) return t("reset-pending");
+        if (error.status === 409) return t("ota-conflict");
+        if (error.status === 503) return t("busy");
+        if (!error.status) return t("ota-disconnected");
+        const key = "ota-error-" + error.reason;
+        return strings[key] || t("title-ota-failed");
     }
 
-    async function checkGithub() {
-        githubInstall.disabled = true;
-        offer = undefined;
-        try {
-            const initial = await getData("ota/github");
-            github.hidden = false;
-            githubStatus.textContent = t("ota-github-checking");
-            const result = await githubState(initial, ["idle", "checking", "awaiting_clock"], 40000);
-            if ((result.state === "available" || result.state === "install_failed") && result.tag) {
-                offer = result;
-                githubStatus.textContent = result.tag;
-                githubInstall.textContent = t(result.reinstall ? "ota-github-reinstall" : "btn-update");
-                githubInstall.disabled = false;
-            } else {
-                githubStatus.textContent = t(result.state === "current" || result.state === "no_release" ||
-                    result.state === "no_asset" ? "ota-github-unavailable" : "ota-github-check-failed");
-            }
-        } catch (error) {
-            if (error.status !== 404) githubStatus.textContent = t("ota-github-check-failed");
-        }
-    }
-
-    githubInstall.onclick = async () => {
-        if (!offer || githubInstall.disabled || dialog.open) return;
-        startDialog(true);
-        installBar.removeAttribute("value");
-        try {
-            const initial = JSON.parse(await api("ota/github", offer.tag, "POST"));
-            const result = await githubState(initial, ["installing"], 150000);
-            if (result.state === "install_failed") return showError(t("title-ota-failed"));
-            if (result.state !== "staged") return showError(t("ota-disconnected"));
-            installed();
-        } catch (error) {
-            showError(t(error.status === 423 ? "reset-pending" :
-                error.status ? "title-ota-failed" : "ota-disconnected"));
-            void checkGithub();
-        }
-    };
     dialog.oncancel = event => { if (close.hidden) event.preventDefault(); };
     close.onclick = () => dialog.close();
 
@@ -222,7 +183,7 @@ function setupOta() {
         message.textContent = text;
         close.hidden = false;
         close.focus();
-        githubInstall.disabled = !offer;
+        card?.setBusy(false);
         for (const form of forms) {
             form.elements.file.disabled = false;
             form.elements.file.onchange();
@@ -275,24 +236,41 @@ function setupOta() {
             } catch (error) {
                 installBar.value = 0;
                 status.textContent = t("ota-incomplete");
-                showError(t(error.status === 423 ? "reset-pending" :
-                    error.status ? "title-ota-failed" : "ota-disconnected"));
+                showError(updateError(error));
             } finally {
                 events?.close();
             }
         };
     }
-    void checkGithub();
+    // Keep local uploads usable even when the shared GitHub UI is unavailable.
+    if (!window.PandaOta) return;
+    card = PandaOta.mount($("firmware-update"), {
+        translate: t,
+        currentVersion: async () => (await getData("info")).version_fw,
+        status: githubStatus,
+        async install(tag) {
+            startDialog(true);
+            installBar.removeAttribute("value");
+            return JSON.parse(await api("ota/github", tag, "POST"));
+        },
+        onResult(result) {
+            if (result?.state === "staged") installed();
+            else showError(t(result?.state === "install_failed" ? "ota-github-failed" : "ota-disconnected"));
+        },
+        onError: error => showError(updateError(error))
+    });
+    document.addEventListener("translated", card.render);
 }
 
 ready.then(async ok => {
     if (!ok) return;
     if (page === "update") return setupOta();
     if (page === "settings") {
-        $("btn-logout").onclick = () => {
+        $("btn-logout").onclick = () => action($("btn-logout"), async () => {
+            await revoke(storage.get("token"));
             storage.clearAuth();
             location.replace("/auth");
-        };
+        });
     }
     for (const [id, path] of [["btn-restart","restart"], ["reset","reset"], ["ap","settings/ap"]]) {
         const button = $(id);

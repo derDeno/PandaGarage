@@ -55,9 +55,11 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-On PandaGarage 2.1.2 or later, **Settings → Update → GitHub firmware** offers
-compatible stable releases. Wait until the door is stationary and select
-**Update** to download and install the firmware on the board.
+On PandaGarage 2.2.0, **Settings → Update → Firmware Update** compares the
+installed version with the latest stable GitHub release. Select **Update** or
+**Reinstall** to review the release notes. Wait until the door is stationary
+and confirm in the dialog to start installation. The same online installer is
+available under **GitHub firmware** on 2.1.2.
 To upgrade from native firmware 2.1.0 or 2.1.1, upload the OTA file manually once.
 
 For a manual installation, choose **one** file for your HW-2 board from the [release downloads](https://github.com/derDeno/PandaGarage/releases).
@@ -71,6 +73,12 @@ The firmware includes the WebUI, setup wizard and translations. The two
 3520 KiB OTA slots each hold a complete application. The 1 MiB LittleFS
 partition stores logs only. A successful rollback restores the previous
 application and UI together.
+
+## Changes in 2.2.0
+
+- Dashboard and Home Assistant update notices share the controller's GitHub check. Settings can refresh the result and display release notes. Manual uploads report the failure stage.
+- WebUI sessions expire after 12 hours, logout or restart. Sign in again after upgrading. Existing HTTP API tokens remain compatible.
+- Device Info includes chip, ESP-IDF, boot and memory diagnostics. Home Assistant keeps the existing entity IDs and topics.
 
 ## Building the standalone project
 
@@ -99,7 +107,7 @@ Run `pio run -e HW-2-IDF` after editing the UI. The build stages the files
 with `embed_ui.py` and packs them into the application with PandaCore.
 The firmware serves these files at their original URLs.
 
-Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Node is only needed for browser tests.
+Run `node test/webui.cjs` with Playwright and its Chromium browser installed to test the UI against a local mock device. Set `PG_SHOTS` to a directory to save previews and the sample diagnostic ZIP. Build once before running the browser checks so that the shared PandaCore scripts and OTA stylesheet are available. Node is only needed for browser tests.
 
 
 ## Where to buy?

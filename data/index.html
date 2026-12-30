@@ -6,7 +6,9 @@
   <title>PandaGarage</title>
   <link rel="icon" href="/assets/img/icon.svg">
   <link rel="stylesheet" href="/assets/css/ui.css">
+  <script defer src="/shared/i18n.js"></script>
   <script src="/assets/js/app.js"></script>
+  <script defer src="/shared/ota.js"></script>
   <script defer src="/assets/js/dashboard.js"></script>
 </head>
 <body class="loading" data-page="dashboard">
@@ -21,7 +23,7 @@
 </aside>
 <aside id="alert-update" hidden>
   <span i18n="alert-fw-update-text"></span>
-  <a href="https://github.com/derDeno/PandaGarage/releases/latest/" target="_blank" rel="noopener" i18n="alert-fw-update-link"></a>
+  <a href="/settings/update" i18n="alert-fw-update-link"></a>
 </aside>
 <section class="panel garage" id="garage">
   <div class="scene" id="door-container">

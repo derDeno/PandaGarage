@@ -36,7 +36,7 @@ form.onsubmit=async e=>{
    const f=byId('image').files[0];
    if(f.size<=2048||f.size>0x370000)throw Error('Select a firmware update image.');
    const headers={}, pwd=byId('admin').value;
-   if(pwd)headers.Authorization=(await (await post('auth',new URLSearchParams({pwd}))).json()).token;
+   if(pwd)headers.Authorization=(await (await post('auth',new URLSearchParams({pwd,session:"temporary"}))).json()).token;
    const body=new FormData();body.append('file',f);
    result.textContent='Restoring. Keep power connected.';
    await post('ota/fw',body,headers);

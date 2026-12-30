@@ -17,6 +17,7 @@ const fixtures = {
     info:{name:"PandaGarage", hostname:"garage-wifi", mdnsHostname:"garage-2.local",
         rssi:-65, ip:"192.168.1.30", mac:"12:34:56:78:9A:BC",
         uptime:1234567, time:1797378900, restartReason:"Power on", version_fw:"2.0.0",
+        target:"esp32s3", idfVersion:"v6.1", bootId:0, freeHeap:10000, minimumFreeHeap:8000,
         version_hw:"2", sn:"PG12345678"},
     hcp:{state:"ok", ready:true, statusFresh:true, profile:"legacy", address:2, driveModel:"SupraMatic",
         driveSerial:"1234567B6", driveFirmware:"1.2", driveArticleNumber:"123456", driveRevision:"2",
@@ -36,13 +37,21 @@ const snapshot = fixtures["backup/export"] = {schema:1, hardware:"HW-2", firmwar
 }};
 fixtures["backup/preview"] = {status:"valid"};
 fixtures["backup/restore"] = {status:"trial"};
-let stream, last, failure, holdUpload, githubState, githubPost;
+let stream, last, failure, holdUpload, githubState, githubPost, logoutToken, loginMode;
+let refreshes = 0;
 const backupRequests = [];
 const send = (res, type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify(data) + "\n\n");
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost").pathname;
     if (!url.startsWith("/api/")) {
         const name = url === "/captive/restore" ? "/settings/backup.html" : url === "/" || url === "/settings" ? url + "/index.html" : url.includes(".") ? url : url + ".html";
+        if (["/shared/i18n.js","/shared/release-notes.js","/shared/ota.js","/shared/ota.css"].includes(name) && !fs.existsSync(path.join(root, name + ".gz"))) {
+            const web = process.env.PG_CORE_WEB || path.resolve(__dirname, "../managed_components/derdeno__pandacore/web");
+            const script = path.join(web, name);
+            if (!fs.existsSync(script)) return res.writeHead(404).end();
+            res.setHeader("Content-Type", name.endsWith(".css") ? "text/css" : "text/javascript;charset=utf-8");
+            return res.end(fs.readFileSync(script));
+        }
         const file = path.join(root, name);
         if (!file.startsWith(root + path.sep)) return res.writeHead(404).end();
         const types = {js:"text/javascript", css:"text/css", html:"text/html", svg:"image/svg+xml", json:"application/json"};
@@ -55,6 +64,7 @@ const server = http.createServer(async (req, res) => {
     const key = url.slice(5);
     if (failure === key) return res.writeHead(key === "auth" ? 403 : 503).end();
     if (key === "ota/github") {
+        if (req.url.endsWith("?refresh=1")) refreshes++;
         if (!githubState) return res.writeHead(404).end();
         if (req.method === "POST") {
             let tag = "";
@@ -81,6 +91,11 @@ const server = http.createServer(async (req, res) => {
         for await (const chunk of req) body += chunk;
         if (key.startsWith("backup/")) backupRequests.push({key, body:JSON.parse(body), headers:req.headers});
         last = {key, body:new URLSearchParams(body), headers:req.headers};
+        if (key === "logout") logoutToken = req.headers.authorization;
+        if (key === "auth" && last.body.has("pwd")) {
+            loginMode = last.body.get("session");
+            if (failure === "session-limit") return res.writeHead(429).end();
+        }
         if (key.startsWith("ota/") && holdUpload) return holdUpload(res, body);
     }
     const data = fixtures[key] ?? {status:"ok"};
@@ -112,23 +127,20 @@ async function test() {
                 .map(animation => animation.finished)));
             await page.screenshot({path:path.join(process.env.PG_SHOTS, name + ".png"),fullPage:true});
         }
-        const releaseUrl = "https://api.github.com/repos/derDeno/PandaGarage/releases/latest";
-        const asset = name => ({name, state:"uploaded", size:1024});
-        const release = {tag_name:"v2.1.2", assets:[
-            asset("pandagarage-v2.1.2-full.bin"), asset("pandagarage-v2.1.3-ota.bin")
-        ]};
-        const mockRelease = route => route.fulfill({json:release, headers:{"Access-Control-Allow-Origin":"*"}});
-        await page.route(releaseUrl, mockRelease);
-        fixtures.status.version_fw = "2.1.1";
-        await open("/");
-        await page.waitForFunction(() => localStorage.getItem("otaRelease") === "");
-        assert(await page.locator("#alert-update").isHidden());
-        release.assets.push(asset("pandagarage-v2.1.2-ota.bin"));
-        await page.evaluate(() => localStorage.removeItem("otaRelease"));
+        page.on("request", r => { if (r.url().startsWith("https://api.github.com/")) errors.push("Browser GitHub request"); });
+        fixtures.status.version_fw = "2.2.0";
+        for (const result of [{state:"no_asset"}, {state:"available", tag:"2.2.0", reinstall:true}]) {
+            githubState = result;
+            const checked = page.waitForResponse(r => r.url().endsWith("/api/ota/github"));
+            await open("/");
+            await checked;
+            assert(await page.locator("#alert-update").isHidden());
+        }
+        githubState = {state:"available", tag:"2.2.1", reinstall:false};
         await open("/");
         await page.waitForSelector("#alert-update");
-        await page.unroute(releaseUrl, mockRelease);
-        await page.evaluate(() => localStorage.removeItem("otaRelease"));
+        assert.equal(await page.getAttribute("#alert-update a", "href"), "/settings/update");
+        githubState = undefined;
         delete fixtures.status.version_fw;
 
         // Hold the response until the placeholder has actually been painted.
@@ -233,6 +245,8 @@ async function test() {
         await page.selectOption("#language","de");
         await page.waitForSelector("html[lang=de]");
         await open("/info#hcp-faults");
+        for (const text of ["esp32s3", "v6.1", "8000 B", "0"])
+            assert.ok((await page.locator("#info dd").allTextContents()).includes(text));
         const hostname = page.locator("#info dl > div").filter({hasText:/^Hostname/}).locator("dd");
         assert.equal(await hostname.textContent(), "garage-2.local");
         assert.equal(await page.locator("#info dd").first().textContent(), "PandaGarage");
@@ -405,6 +419,11 @@ async function test() {
         await page.click("#update-close");
         assert.ok(await page.locator("form[data-type=fw] button").isEnabled());
         await page.evaluate(() => { window.EventSource = undefined; });
+        const wrong = await beginUpload("fw");
+        wrong.writeHead(400).end(JSON.stringify({status:"invalid",error:"image"}));
+        await page.waitForSelector("#update-close:visible");
+        assert.match(await page.textContent("#update-message"), /HW-2/);
+        await page.click("#update-close");
         const accepted = await beginUpload("fw");
         accepted.end(JSON.stringify({status:"restarting"}));
         await page.waitForSelector('#install-progress[value="100"]');
@@ -412,10 +431,50 @@ async function test() {
         assert.match(await page.textContent("#update-message"), /\(\d s\)/);
         await shot("ota-complete");
 
-        githubState = {state:"available", tag:"2.1.0", reinstall:false};
+        // The published version is informational when no compatible image is offered.
+        for (const [state, published_tag] of [["current","1.9.9"], ["no_asset","v2.1.1"]]) {
+            githubState = {state, published_tag};
+            await open("/settings/update");
+            await page.waitForSelector("#github-refresh:enabled");
+            await page.locator("#firmware-current").filter({hasText:"2.0.0"}).waitFor();
+            assert.equal(await page.textContent("#firmware-latest"), published_tag);
+            assert.ok(await page.locator("#github-install").isHidden());
+            assert.equal(await page.locator("#github-update-status.available").count(), 0);
+        }
+        githubState = {state:"available", tag:"2.0.0", reinstall:true};
         await open("/settings/update");
+        await page.waitForSelector("#github-install:enabled");
+        assert.equal(await page.textContent("#firmware-latest"), "2.0.0");
+        assert.equal(await page.textContent("#github-install"), await page.evaluate(() => t("ota-github-reinstall")));
+        assert.ok(await page.locator("#github-update-status").isHidden());
+        assert.ok(await page.locator("#release-notes").isHidden());
+        await page.click("#github-install");
+        assert.ok(await page.locator("#release-empty").isVisible());
+        assert.equal(await page.textContent("#release-confirm"), await page.textContent("#github-install"));
+        await page.click("#release-cancel");
+        assert.equal(githubPost, undefined);
+        githubState = {state:"available", tag:"2.1.0", reinstall:false,
+            notes:"## Changes\n**Fixed** [details](https://example.org) <script>bad()</script> ![tracker](https://example.org/pixel)"};
+        await page.click("#github-refresh");
+        await page.waitForSelector("#github-update-status.available");
+        assert.equal(await page.textContent("#firmware-latest"), "2.1.0");
+        assert.equal(await page.textContent("#github-install"), await page.evaluate(() => t("btn-update")));
+        assert.ok(await page.locator("#release-notes").isHidden());
+        await page.click("#github-install");
+        await page.waitForSelector("#release-dialog #release-notes strong");
+        assert.equal(refreshes, 1);
+        assert.equal(await page.textContent("#release-notes strong"), "Fixed");
+        assert.equal(await page.locator("#release-notes img,#release-notes script").count(), 0);
+        assert.equal(await page.getAttribute("#release-notes a", "rel"), "noopener noreferrer");
+        assert.equal(await page.textContent("#release-version"), "2.1.0");
+        assert.equal(await page.textContent("#release-confirm"), await page.textContent("#github-install"));
+        await page.keyboard.press("Escape");
+        await page.waitForSelector("#release-dialog", {state:"hidden"});
+        assert.equal(githubPost, undefined);
         const firstGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
         await page.click("#github-install");
+        assert.equal(githubPost, undefined);
+        await page.click("#release-confirm");
         await firstGithub;
         await page.waitForSelector("#update-dialog:visible");
         assert.ok(await page.locator("#upload-progress").isHidden());
@@ -427,6 +486,8 @@ async function test() {
         githubPost = undefined;
         const retryGithub = page.waitForResponse(r => r.url().endsWith("/api/ota/github") && r.request().method() === "POST");
         await page.click("#github-install");
+        assert.equal(githubPost, undefined);
+        await page.click("#release-confirm");
         await retryGithub;
         assert.deepEqual(githubPost, {tag:"2.1.0", authorization:"fixture"});
         githubState = {state:"staged"};
@@ -456,6 +517,7 @@ async function test() {
         const encrypted = await downloadFile(false);
         assert.ok(!encrypted.includes("wifi-fixture") && !encrypted.includes(passphrase));
         assert.equal(backupRequests[0].headers.authorization,"fixture");
+        assert.equal(loginMode, "temporary");
         assert.deepEqual(backupRequests[0].body,{});
         await page.fill("#admin","example");
         await page.uncheck("#encrypt");
@@ -507,6 +569,7 @@ async function test() {
         page.setDefaultTimeout(4000);
         await page.evaluate(() => localStorage.removeItem("token"));
         await page.setViewportSize({width:320,height:680});
+        githubState = {state:"available", tag:"v2.2.0", notes:"## Changes\n" + "Long notes\n\n".repeat(80)};
         for (const lang of ["de","en","es","it","fr","nl"]) {
             await page.evaluate(lang => localStorage.setItem("lang",lang),lang);
             for (const url of ["/","/auth","/404","/captive","/info","/logs","/settings","/settings/device","/settings/ha","/settings/security","/settings/wifi","/settings/update","/settings/backup","/captive/restore"]) {
@@ -514,6 +577,11 @@ async function test() {
                 assert.equal(await scheme(), "dark");
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
                 if (url === "/info") await page.check("#hcp-expert-mode");
+                if (url === "/settings/update") {
+                    await page.click("#github-install");
+                    assert.ok(await page.locator("#release-notes").evaluate(n => n.scrollHeight > n.clientHeight));
+                    assert.ok(await page.locator("#release-confirm").evaluate(n => n.getBoundingClientRect().bottom <= innerHeight));
+                }
                 const issues = await page.evaluate(() => [...document.querySelectorAll("body,main,button,nav a,.panel,[i18n]")].filter(el =>
                     el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0 ||
                     el.hasAttribute("i18n") && el.textContent === el.getAttribute("i18n")).map(el=>el.outerHTML.slice(0,110)));
@@ -523,14 +591,28 @@ async function test() {
         failure = "settings/device";
         await open("/settings/device");
         assert.equal(await page.locator("#btn-save").count(),0);
+        await page.evaluate(() => localStorage.setItem("token", "Bearer expired"));
         failure = "auth";
         await open("/settings/security");
         await page.waitForURL("**/auth?**");
+        assert.equal(await page.evaluate(() => localStorage.getItem("token")), null);
+        failure = "session-limit";
+        await page.fill("#auth_login","example");
+        await page.click("#btn-login");
+        await page.waitForSelector("#notice.error:visible");
+        assert.equal(await page.textContent("#notice"), await page.evaluate(() => t("session-limit")));
         failure = null;
+        fixtures.auth = {token:"Bearer browser-session", expiresIn:43200};
         await page.fill("#auth_login","example");
         await page.click("#btn-login");
         await page.waitForURL("**/settings/security");
-        assert.equal(await page.evaluate(() => localStorage.getItem("token")),"fixture");
+        assert.equal(loginMode, "1");
+        assert.equal(await page.evaluate(() => localStorage.getItem("token")),fixtures.auth.token);
+        await open("/settings");
+        await page.click("#btn-logout");
+        await page.waitForURL("**/auth");
+        assert.equal(logoutToken,fixtures.auth.token);
+        assert.equal(await page.evaluate(() => localStorage.getItem("token")),null);
         assert.deepEqual(errors,[]);
         console.log("WebUI browser checks passed");
     } finally { await browser.close(); }

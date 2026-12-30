@@ -29,13 +29,17 @@ ready.then(ok => {
     async function send(action, body, token) {
         const headers = {"Content-Type":"application/json"};
         if (token) headers.Authorization = token;
-        return JSON.parse(await request("/api/backup/" + action, {
-            method:"POST", headers, body:JSON.stringify(body), cache:"no-store"
-        }, 15000));
+        try {
+            return JSON.parse(await request("/api/backup/" + action, {
+                method:"POST", headers, body:JSON.stringify(body), cache:"no-store"
+            }, 15000));
+        } finally {
+            if (token !== storage.get("token")) await revoke(token).catch(() => {});
+        }
     }
     async function login() {
         if (fresh) return;
-        const result = JSON.parse(await api("auth", {pwd:$("admin").value}));
+        const result = JSON.parse(await api("auth", {pwd:$("admin").value, session:"temporary"}));
         if (!result.token) throw {status:401};
         return result.token;
     }
@@ -50,7 +54,7 @@ ready.then(ok => {
             await work();
         } catch (error) {
             const key = {400:"backup-invalid", 401:"alert-wrong-pwd", 403:"alert-wrong-pwd",
-                409:"backup-busy", 413:"backup-invalid"}[error.status];
+                409:"backup-busy", 413:"backup-invalid", 429:"session-limit"}[error.status];
             if (key) notice(t(key), true);
             else failed(error);
         } finally {
