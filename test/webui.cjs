@@ -138,8 +138,10 @@ async function test() {
         }
         githubState = {state:"available", tag:"2.2.1", reinstall:false};
         await open("/");
-        await page.waitForSelector("#alert-update");
-        assert.equal(await page.getAttribute("#alert-update a", "href"), "/settings/update");
+        await page.click('#alert-update [i18n="alert-fw-update-text"]');
+        await page.waitForURL("/settings/update");
+        await page.waitForSelector("#github-install:enabled");
+        assert.equal(await page.textContent("#firmware-latest"), githubState.tag);
         githubState = undefined;
         delete fixtures.status.version_fw;
 

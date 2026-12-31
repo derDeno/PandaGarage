@@ -55,7 +55,7 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
-On PandaGarage 2.2.0, **Settings → Update → Firmware Update** compares the
+On PandaGarage 2.2.0 and later, **Settings → Update → Firmware Update** compares the
 installed version with the latest stable GitHub release. Select **Update** or
 **Reinstall** to review the release notes. Wait until the door is stationary
 and confirm in the dialog to start installation. The same online installer is
@@ -73,6 +73,10 @@ The firmware includes the WebUI, setup wizard and translations. The two
 3520 KiB OTA slots each hold a complete application. The 1 MiB LittleFS
 partition stores logs only. A successful rollback restores the previous
 application and UI together.
+
+## Changes in 2.2.1
+
+- Tap anywhere on the dashboard update notice to open **Settings → Update**.
 
 ## Changes in 2.2.0
 
