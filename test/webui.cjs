@@ -247,6 +247,8 @@ async function test() {
         await page.selectOption("#language","de");
         await page.waitForSelector("html[lang=de]");
         await open("/info#hcp-faults");
+        assert.equal(await page.locator('[i18n="text-changelog"]').getAttribute("href"),
+            "https://derdeno.github.io/PandaGarage/changelog/");
         for (const text of ["esp32s3", "v6.1", "8000 B", "0"])
             assert.ok((await page.locator("#info dd").allTextContents()).includes(text));
         const hostname = page.locator("#info dl > div").filter({hasText:/^Hostname/}).locator("dd");

@@ -55,6 +55,8 @@ For comprehensive information on getting started and the features supported by t
 
 ## Firmware releases
 
+See the [changelog](changelog.md) for changes in each release.
+
 On PandaGarage 2.2.0 and later, **Settings → Update → Firmware Update** compares the
 installed version with the latest stable GitHub release. Select **Update** or
 **Reinstall** to review the release notes. Wait until the door is stationary
@@ -73,16 +75,6 @@ The firmware includes the WebUI, setup wizard and translations. The two
 3520 KiB OTA slots each hold a complete application. The 1 MiB LittleFS
 partition stores logs only. A successful rollback restores the previous
 application and UI together.
-
-## Changes in 2.2.1
-
-- Tap anywhere on the dashboard update notice to open **Settings → Update**.
-
-## Changes in 2.2.0
-
-- Dashboard and Home Assistant update notices share the controller's GitHub check. Settings can refresh the result and display release notes. Manual uploads report the failure stage.
-- WebUI sessions expire after 12 hours, logout or restart. Sign in again after upgrading. Existing HTTP API tokens remain compatible.
-- Device Info includes chip, ESP-IDF, boot and memory diagnostics. Home Assistant keeps the existing entity IDs and topics.
 
 ## Building the standalone project
 
@@ -115,9 +107,8 @@ Run `node test/webui.cjs` with Playwright and its Chromium browser installed to 
 
 
 ## Where to buy?
-If you prefer a pre-assembled PCB with pre-installed firmware, ready to run in under a minute, visit my store here:
 
-[PandaGarage PCB](https://vumado.de)
+You can [buy the preassembled PandaGarage board](https://dnolab.de/shop/pandagarage/) with firmware already installed.
 
 PandaGarage Controller PCB Features:
 - Custom-designed, all-in-one PCB – no externally soldered low-cost modules
