@@ -86,7 +86,8 @@ pio run -e HW-2-IDF
 python release.py
 ```
 
-The build links `prebuilt/libPandaHCP.a`. The packaging script checks the
+The build fetches [PandaCore 0.15.0](https://components.espressif.com/components/derdeno/pandacore/versions/0.15.0)
+from the ESP Component Registry and links `prebuilt/libPandaHCP.a`. The packaging script checks the
 application, embedded assets and 8 MiB layout, then creates `release-assets/`
 with the OTA and USB images, licenses, third-party notices and SHA-256 checksums.
 

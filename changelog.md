@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.3
+
+- Updated HW-2 to [PandaCore 0.15.0](https://components.espressif.com/components/derdeno/pandacore/versions/0.15.0). The ESP32-S3 firmware keeps the same settings, HTTP API and Home Assistant entities.
+
 ## 2.2.2
 
 - Open **Info → Changelog** in the WebUI to read the firmware history in the PandaGarage docs.
