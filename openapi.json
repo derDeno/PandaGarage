@@ -1,0 +1,594 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PandaGarage HW-2 API",
+    "version": "2.2.3",
+    "description": "External API for a configured controller. Protected endpoints require a token when authentication is enabled. Use a trusted network."
+  },
+  "servers": [{"url": "http://pandagarage.local/api"}],
+  "security": [{"DeviceToken": []}],
+  "components": {
+    "securitySchemes": {
+      "DeviceToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "Use the complete token value from POST /auth."
+      }
+    },
+    "schemas": {
+      "InfoResponse": {
+        "type": "object",
+        "properties": {
+          "mac": {"type": "string"},
+          "ip": {"type": "string"},
+          "name": {"type": "string"},
+          "mdnsHostname": {"type": "string"},
+          "hostname": {"type": "string"},
+          "rssi": {"type": "integer"},
+          "time": {"type": "integer", "description": "Unix seconds"},
+          "uptime": {"type": "integer", "description": "Milliseconds since boot"},
+          "target": {"type": "string"},
+          "idfVersion": {"type": "string"},
+          "bootId": {"type": "integer"},
+          "freeHeap": {"type": "integer"},
+          "minimumFreeHeap": {"type": "integer"},
+          "restartReason": {"type": "string"},
+          "version_fw": {"type": "string", "example": "2.2.3"},
+          "version_hw": {"type": "string", "example": "2.0"},
+          "sn": {"type": "string"}
+        },
+        "required": ["mac", "ip", "name", "version_fw", "version_hw", "sn", "uptime"]
+      },
+      "Door": {
+        "type": "object",
+        "properties": {
+          "position_current": {"type": "integer", "minimum": 0, "maximum": 100},
+          "position_target": {"type": "integer", "minimum": 0, "maximum": 100},
+          "state": {"type": "string"},
+          "statusFresh": {"type": "boolean"},
+          "commandReady": {"type": "boolean"},
+          "stopReady": {
+            "type": "boolean",
+            "description": "Stop availability is independent of normal command readiness."
+          },
+          "latePoll": {"type": "boolean"},
+          "actuatorHint": {"type": "boolean", "description": "Only present with fresh status."},
+          "moving": {"type": "boolean"},
+          "light": {"type": "boolean"}
+        },
+        "required": [
+          "position_current",
+          "position_target",
+          "state",
+          "statusFresh",
+          "commandReady",
+          "stopReady",
+          "latePoll",
+          "moving",
+          "light"
+        ]
+      },
+      "Sensors": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "object",
+            "properties": {
+              "climate": {"type": "boolean"},
+              "light": {"type": "boolean"},
+              "external": {"type": "boolean"}
+            },
+            "required": ["climate", "light"]
+          },
+          "temperature": {"type": "number", "nullable": true},
+          "humidity": {"type": "number", "nullable": true},
+          "pressure": {"type": "number", "nullable": true},
+          "lux": {"type": "number", "nullable": true},
+          "tempUnit": {
+            "type": "integer",
+            "enum": [0, 1],
+            "description": "0 for Celsius, 1 for Fahrenheit"
+          },
+          "combineSensors": {"type": "boolean"},
+          "externalSensor": {
+            "oneOf": [
+              {"type": "string", "enum": ["none"]},
+              {"type": "integer", "minimum": 1, "maximum": 5}
+            ]
+          },
+          "extSensorData": {
+            "type": "string",
+            "description": "JSON-encoded readings for the selected external sensor."
+          }
+        },
+        "required": ["available", "tempUnit", "externalSensor"]
+      },
+      "StatusResponse": {
+        "type": "object",
+        "properties": {
+          "status": {"type": "string", "enum": ["ok"]},
+          "version_fw": {"type": "string"},
+          "door": {"$ref": "#/components/schemas/Door"},
+          "sensor": {"$ref": "#/components/schemas/Sensors"}
+        },
+        "required": ["status", "version_fw", "door", "sensor"]
+      },
+      "DriveDiagnostics": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["ok", "no_rx", "no_frame", "no_status", "no_poll", "no_reply", "late_poll"]
+          },
+          "ready": {"type": "boolean"},
+          "statusFresh": {"type": "boolean"},
+          "pending": {"type": "boolean"},
+          "profile": {"type": "string", "enum": ["legacy", "gateway"]},
+          "expert": {"type": "boolean"},
+          "address": {"type": "integer"},
+          "driveFirmware": {"type": "string"},
+          "driveModel": {"type": "string"},
+          "driveRevision": {"type": "string"},
+          "driveArticleNumber": {"type": "string"},
+          "driveSerial": {"type": "string"},
+          "driveSerialSource": {"type": "string", "enum": ["live", "cached", "unavailable"]},
+          "driveSerialStored": {"type": "boolean"},
+          "identity": {
+            "type": "object",
+            "properties": {
+              "phase": {"type": "string", "enum": ["serial", "firmware", "done"]},
+              "canRefresh": {"type": "boolean"}
+            }
+          },
+          "actuatorHint": {"type": "boolean"},
+          "driveStatistics": {"$ref": "#/components/schemas/DriveReading"},
+          "driveClock": {"$ref": "#/components/schemas/DriveReading"},
+          "faultHistory": {"$ref": "#/components/schemas/DriveReading"},
+          "uptimeMs": {"type": "integer"},
+          "lastStatusMs": {"type": "integer", "nullable": true},
+          "lastObservedPollMs": {"type": "integer", "nullable": true},
+          "lastPollMs": {"type": "integer", "nullable": true},
+          "lastReplyMs": {"type": "integer", "nullable": true}
+        },
+        "required": ["state", "ready", "statusFresh"]
+      },
+      "DriveReading": {
+        "type": "object",
+        "properties": {
+          "supported": {"type": "boolean"},
+          "canRead": {"type": "boolean"},
+          "phase": {"type": "string"},
+          "ageMs": {"type": "integer", "nullable": true},
+          "autoRefreshMinutes": {"type": "integer"},
+          "doorCycles": {"type": "integer", "nullable": true},
+          "operatingHours": {"type": "integer", "nullable": true},
+          "driveTime": {"type": "string", "nullable": true},
+          "received": {"type": "integer"},
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slot": {"type": "integer"},
+                "code": {"type": "integer"},
+                "detail": {"type": "integer"},
+                "driveTime": {"type": "string", "nullable": true}
+              }
+            }
+          }
+        }
+      },
+      "Diagnostics": {
+        "allOf": [
+          {"$ref": "#/components/schemas/StatusResponse"},
+          {
+            "type": "object",
+            "properties": {
+              "hardware": {"$ref": "#/components/schemas/InfoResponse"},
+              "runtime": {"type": "object"},
+              "settings": {"type": "object"},
+              "hcp": {"$ref": "#/components/schemas/DriveDiagnostics"}
+            }
+          }
+        ]
+      },
+      "DeviceSettings": {
+        "type": "object",
+        "properties": {
+          "hcpProfile": {"type": "string", "enum": ["legacy", "gateway"]},
+          "hcpExpert": {"type": "boolean"},
+          "hcpAddress": {
+            "type": "integer",
+            "enum": [2, 42],
+            "description": "Use the profile preset unless expert mode is enabled."
+          },
+          "hcpPause": {"type": "boolean"}
+        }
+      },
+      "ControlRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {"type": "string", "enum": ["open", "close", "stop", "vent", "half"]}
+            },
+            "required": ["action"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {"type": "string", "enum": ["position"]},
+              "position": {"type": "integer", "minimum": 0, "maximum": 100}
+            },
+            "required": ["action", "position"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {"type": "string", "enum": ["light"]},
+              "state": {
+                "type": "string",
+                "enum": ["on", "off", "1", "0"],
+                "description": "Omit to toggle."
+              }
+            },
+            "required": ["action"]
+          }
+        ]
+      },
+      "Ok": {
+        "type": "object",
+        "properties": {"status": {"type": "string", "enum": ["ok"]}},
+        "required": ["status"]
+      },
+      "Saved": {
+        "type": "object",
+        "properties": {"status": {"type": "string", "enum": ["saved"]}},
+        "required": ["status"]
+      },
+      "AuthResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "Complete Authorization value, including any Bearer prefix."
+              },
+              "expiresIn": {"type": "integer", "description": "Session lifetime in seconds."}
+            },
+            "required": ["token"]
+          },
+          {"$ref": "#/components/schemas/Ok"}
+        ]
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Invalid form data",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {"status": {"type": "string", "enum": ["invalid"]}},
+              "required": ["status"]
+            }
+          }
+        }
+      },
+      "Error401": {"description": "Incorrect password or invalid access source"},
+      "Error403": {"description": "Authorization required or token invalid"},
+      "Error409": {"description": "Operation conflicts with movement, another request or maintenance"},
+      "Error423": {"description": "Factory reset pending"},
+      "Error429": {"description": "Session limit reached"},
+      "Error500": {"description": "Settings write failed"},
+      "Error503": {"description": "Controller busy, drive unavailable or event stream limit reached"},
+      "Queued": {
+        "description": "Read queued. Check GET /hcp for the result.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {"status": {"type": "string", "enum": ["queued"]}},
+              "required": ["status"]
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/auth": {
+      "post": {
+        "summary": "Sign in or check the current credentials",
+        "operationId": "postAuth",
+        "description": "Send pwd to sign in. An empty POST checks the supplied Authorization header.",
+        "security": [{}, {"DeviceToken": []}],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pwd": {"type": "string", "format": "password"},
+                  "session": {
+                    "type": "string",
+                    "enum": ["1", "temporary"],
+                    "description": "1 requests a 12-hour session. Temporary sessions last one minute unless an existing session is reused. Omit for a legacy token."
+                  }
+                },
+                "required": ["pwd"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Issued token or authorization check",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "429": {"$ref": "#/components/responses/Error429"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/logout": {
+      "post": {
+        "summary": "Revoke the supplied browser session",
+        "operationId": "postLogout",
+        "description": "Send an empty body with a Bearer token. Expired sessions also return success. Legacy tokens remain valid.",
+        "responses": {
+          "200": {
+            "description": "Logout acknowledged",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}}}
+          }
+        }
+      }
+    },
+    "/info": {
+      "get": {
+        "summary": "Read controller information",
+        "operationId": "getInfo",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Board information",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InfoResponse"}}}
+          },
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "Read door and sensor status",
+        "operationId": "getStatus",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Current snapshot",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/StatusResponse"}}
+            }
+          },
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "summary": "Subscribe to door and sensor changes",
+        "operationId": "getEvents",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Server-sent door events with partial door or sensor snapshots. Up to three clients.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}}
+          },
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/hcp": {
+      "get": {
+        "summary": "Read drive diagnostics",
+        "operationId": "getHcp",
+        "security": [{}, {"DeviceToken": []}],
+        "responses": {
+          "200": {
+            "description": "Private fields are omitted without a valid token when authentication is enabled.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/DriveDiagnostics"}}
+            }
+          },
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/diagnose": {
+      "get": {
+        "summary": "Read the controller diagnostic snapshot",
+        "operationId": "getDiagnose",
+        "security": [{}, {"DeviceToken": []}],
+        "responses": {
+          "200": {
+            "description": "Private fields are omitted without a valid token when authentication is enabled.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Diagnostics"}}}
+          },
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/hcp/statistics": {
+      "post": {
+        "summary": "Request drive statistics",
+        "operationId": "requestDriveStatistics",
+        "responses": {
+          "202": {"$ref": "#/components/responses/Queued"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/hcp/clock": {
+      "post": {
+        "summary": "Request the drive clock",
+        "operationId": "requestDriveClock",
+        "responses": {
+          "202": {"$ref": "#/components/responses/Queued"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/hcp/faults": {
+      "post": {
+        "summary": "Request fault history",
+        "operationId": "requestFaultHistory",
+        "responses": {
+          "202": {"$ref": "#/components/responses/Queued"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/hcp/identity": {
+      "post": {
+        "summary": "Request drive identity",
+        "operationId": "requestDriveIdentity",
+        "responses": {
+          "202": {"$ref": "#/components/responses/Queued"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/control": {
+      "post": {
+        "summary": "Request a door or light action",
+        "operationId": "postControl",
+        "parameters": [
+          {
+            "name": "X-Access-Source",
+            "in": "header",
+            "required": true,
+            "schema": {"type": "string", "enum": ["api"]}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {"schema": {"$ref": "#/components/schemas/ControlRequest"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request accepted. Verify the result with fresh status.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}}}
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "401": {"$ref": "#/components/responses/Error401"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/restart": {
+      "post": {
+        "summary": "Schedule a restart",
+        "operationId": "postRestart",
+        "responses": {
+          "200": {
+            "description": "Restart scheduled",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Saved"}}}
+          },
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "423": {"$ref": "#/components/responses/Error423"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/buzzer/play": {
+      "post": {
+        "summary": "Play a buzzer tune",
+        "operationId": "postBuzzerPlay",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tune": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3,
+                    "description": "1 to 3 play a tune. 0 is silent."
+                  }
+                },
+                "required": ["tune"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request accepted",
+            "content": {"application/json": {"schema": {"type": "object", "example": {}}}}
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    },
+    "/settings/device": {
+      "get": {
+        "summary": "Read device settings",
+        "operationId": "getSettingsDevice",
+        "responses": {
+          "200": {
+            "description": "Includes the documented drive settings",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/DeviceSettings"}}
+            }
+          },
+          "403": {"$ref": "#/components/responses/Error403"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      },
+      "post": {
+        "summary": "Save drive settings and restart",
+        "operationId": "postSettingsDevice",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {"schema": {"$ref": "#/components/schemas/DeviceSettings"}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Saved"}}}
+          },
+          "400": {"$ref": "#/components/responses/Error400"},
+          "403": {"$ref": "#/components/responses/Error403"},
+          "409": {"$ref": "#/components/responses/Error409"},
+          "423": {"$ref": "#/components/responses/Error423"},
+          "500": {"$ref": "#/components/responses/Error500"},
+          "503": {"$ref": "#/components/responses/Error503"}
+        }
+      }
+    }
+  }
+}

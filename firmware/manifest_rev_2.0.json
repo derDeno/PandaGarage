@@ -1,0 +1,14 @@
+{
+  "name": "PandaGarage rev 2.0",
+  "version": "2.2.2",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "rev-2.0/full.bin", "offset": 0 }
+      ]
+    }
+  ]
+}
